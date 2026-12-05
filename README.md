@@ -1,0 +1,71 @@
+# The Beautiful Syndicate
+
+Isometric real-time tactics. You are an executive of a megacorporation. Governments exist and barely matter. You send a squad of up to four augmented agents into a city, take a territory, and live with the tax, the research, and the agents who did not come back.
+
+The tone is rain, neon, and dense streets. Combat, the Persuadertron, and collateral damage are all legitimate tools.
+
+This repository is public: https://github.com/beknar/the-beautiful-syndicate
+
+## Status
+
+Documentation baseline. The spec, requirements, and design are in the tree. The game crate is not. There is nothing to build or play yet.
+
+The first code milestone is a Bevy window with a fixed isometric camera and a squad that moves under Rapier. [design.md](design.md) lists the phases after that.
+
+## Documents
+
+| Document | Role |
+| --- | --- |
+| [SPEC.txt](SPEC.txt) | Source brief: fantasy, systems, technology, asset locations. |
+| [requirements.md](requirements.md) | Testable requirements and phase acceptance checks. |
+| [design.md](design.md) | Module layout, data, simulation, and the defaults the spec left open. |
+| [AGENTS.md](AGENTS.md) | Workflow for coding agents: stack, assets, tests, and git rules. |
+
+When the spec changes, update the requirements in the same change.
+
+## Technology
+
+- Language: Rust
+- Engine: [Bevy](https://bevyengine.org/) 0.20
+- Physics: [`bevy_rapier3d`](https://rapier.rs/) 0.37, after confirming it tracks that Bevy release
+- Models: glTF / GLB
+
+The design records the exact pins and what to do if the Rapier crate's Bevy dependency differs.
+
+## Gameplay
+
+1. **World map.** Choose a territory. Owned territories pay tax. Tax them too hard and they revolt.
+2. **Briefing.** Pick up to four agents. Equip weapons and cybernetics. Set Adrenaline, Perception, and Intelligence.
+3. **Mission.** Drop into the city. Move with the left mouse button, aim and fire with the right. Complete the objective in real time.
+4. **Aftermath.** Claim the territory, collect funds and research, and return survivors to storage. The dead stay dead.
+
+Missions cover assassination, persuasion, kidnapping, extraction, facility destruction, area denial, escort, and theft of data or weapons. Cities keep their own schedules: civilians, traffic, and police. Buildings are modular and can be broken. Debris blocks paths, and the squad paths around it.
+
+## Building
+
+Not yet. After Phase 1 lands, the commands are:
+
+```text
+cargo fmt
+cargo clippy -- -D warnings
+cargo test
+cargo run
+```
+
+You will need a current stable Rust toolchain (edition 2024).
+
+## Assets
+
+Purchased art and audio stay on the local machine under `I:\game assets`. They are not part of this repository. The 3D packs this game may draw from are classified in [all3dassets.md](https://github.com/beknar/claude-ue5/blob/main/docs/all3dassets.md). Use rows labeled **Not UE only**. Audio evidence is inventoried in [third-party-audio-survey.md](https://github.com/beknar/tbc-rust/blob/main/docs/third-party-audio-survey.md). That survey is not a license and does not permit uploading the clips.
+
+Original UI and original meshes made for this game can live in the repo, with a provenance note. Converted library files belong in a gitignored local folder, described in [design.md](design.md).
+
+2D images that the libraries do not include are made on the local Invoke server at `http://192.168.1.35:9090/`. New 3D pieces are made in the local Blender install.
+
+## License
+
+The source license has not been chosen. Third-party asset licenses are separate and are not granted by cloning this repo.
+
+## Contributing
+
+Humans and agents follow [AGENTS.md](AGENTS.md). Implement the current phase, keep third-party bytes out of commits, and extend the game with data files when the design already names a data file for that content.

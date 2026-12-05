@@ -1,0 +1,107 @@
+
+# The Beautiful Syndicate – Technical Game Design Specification
+**Isometric Real-Time Tactics | Cyberpunk Corporate Warfare**
+
+**Target Technologies**
+- Engine: **Bevy** (Rust)
+- Physics: **bevy_rapier3d** (Rapier)
+- 3D Models: **glTF / GLB** (primary runtime format)
+- Language: **Rust**
+
+---
+
+## 1. High Concept
+You are an executive of a megacorporation. Governments exist but are largely ineffective. You command a squad of up to four cybernetically augmented agents and expand corporate control of the planet one territory at a time through real-time urban violence, persuasion, and technological superiority.
+
+## 2. Visual & Technical Presentation
+- **Camera**: Fixed isometric (orthographic) camera implemented with Bevy’s 3D camera and orthographic projection. Slight elevation and classic Syndicate-style angle.
+- **Models**: All agents, modular building pieces, vehicles, props, and debris are authored as glTF/GLB assets and loaded via Bevy’s native `bevy_gltf` loader.
+- **Style**: Rain-slick cyberpunk cities, neon, dense crowds, elevated infrastructure. Modern materials with limited per-district palettes.
+- **Destruction**: Hybrid modular + physics-based (detailed below).
+
+## 3. Core Gameplay Loop
+1. **World Map** – Select territory. Territories generate tax revenue (over-taxation can trigger revolts).
+2. **Briefing & Loadout** – Choose up to 4 agents, equip weapons/cybernetics, set drug levels.
+3. **Mission** – Drop into city. Complete objective in real time.
+4. **Aftermath** – Territory claimed. Funds and research awarded. Agents returned to storage (permanent death if lost).
+
+## 4. Agent Control & Systems
+- Direct control of 1–4 agents (Bevy entities with Rapier character controllers or kinematic bodies).
+- Left-click movement (individual or group), right-click aim/fire.
+- Stances: Aggressive, Defensive, Follow, Hold.
+- **Persuadertron**: Converts civilians/police/VIPs into temporary followers or permanent assets.
+- Drug system modulating Adrenaline, Perception, and Intelligence.
+
+## 5. Mission Objectives
+Assassinations, persuasion/kidnapping, extraction, facility destruction, area denial, escort, data/weapon theft. Objectives are data-driven (Bevy resources or components).
+
+## 6. Progression & Economy
+- Tax income from conquered territories.
+- Research tree for weapons, cybernetics, and drug formulas.
+- Agents can permanently die.
+- Tech and gear reverse-engineered from captured equipment.
+
+## 7. City Simulation
+- Living cities with scheduled civilians, traffic, and police response.
+- Vehicles are full Rapier rigid bodies (can be commandeered or destroyed).
+- Multi-level buildings with enterable interiors.
+- Unrestricted collateral damage (often tactically useful).
+
+## 8. Destruction System (Bevy + Rapier + glTF)
+**Hybrid modular architecture** (recommended for performance and control):
+
+- **Buildings** are composed of modular glTF pieces (wall segments, floors, windows, structural beams, roofs). Each piece is a Bevy entity with:
+  - Health component
+  - Material type
+  - Optional structural dependency links
+- **Damage response**:
+  - Light damage → swap material or mesh (damaged glTF variant).
+  - Heavy damage → despawn piece and spawn Rapier rigid-body debris (broken glTF fragments or simple colliders).
+  - Structural failure → progressive collapse by removing supports and applying forces to connected pieces.
+- **Terrain / Streets**: Tilemap or chunked height data. Explosions create craters (modify height/tiles + spawn debris colliders). Rapier sparse voxel colliders can be used for more free-form ground destruction where needed.
+- **Vehicles & Props**: Full rigid-body simulation. Explosions apply impulses and spawn debris that blocks paths.
+- Navigation mesh / walkability grid is updated when significant destruction occurs.
+
+This approach leverages glTF’s scene hierarchy and node naming for easy piece identification while using Rapier for all physical debris, explosions, and vehicle dynamics.
+
+## 9. Pathfinding & AI
+- Dynamic navigation (grid or navmesh) that reacts to destruction.
+- Hierarchical pathfinding or flow fields for civilian crowds.
+- Agents and civilians use updated navigation data.
+- Simple but reactive AI for police and rival agents.
+
+## 10. User Interface
+- Clean corporate UI (Bevy UI or a dedicated crate).
+- Agent status bars (health + three drug stats).
+- Mini-map with threat and objective markers.
+- Drug injection hotkeys and stance controls.
+- World map with corporate color coding.
+
+## 11. Technical Architecture Notes
+- **ECS**: All agents, civilians, projectiles, building pieces, and debris are Bevy entities.
+- **Asset Pipeline**: Author in any tool (Blender recommended). Export as glTF/GLB. Convert any FBX sources to glTF before runtime use.
+- **Physics**: bevy_rapier3d for characters, vehicles, explosions, debris, and structural collapse.
+- **Performance**: Spatial partitioning for crowds; limit active physics debris; asynchronous or batched navmesh updates.
+- **Isometric Sorting**: Handled naturally by 3D depth with orthographic camera; careful layering for multi-story interiors.
+
+## 12. Suggested Implementation Phases
+1. Bevy + orthographic isometric camera + basic agent movement/selection.
+2. glTF modular building loading + Rapier destruction (swap/despawn + debris).
+3. Living city (civilians, vehicles, police) + dynamic pathfinding.
+4. Full mission system, research, world map, and polish (weather, particles, progressive collapse).
+
+## 13. Assets to Use
+1. Use assets in this directory I:\game assets
+2. For graphical assets, these are the directories to use: I:\game assets\3d fab library data cache\VaultCache, I:\game assets\3d fab library data cache\claude-ue5 project assets
+3. Audio and music assets are in I:\game assets, the directories that are not labeled as 3d.
+4. Create 2d assets at this image server here: http://192.168.1.35:9090/
+5. Create 3d assets that are needed with the local blender install and its MCP server.
+6. Licensing information about the 3d asset packs are found here: https://github.com/beknar/claude-ue5/blob/main/docs/all3dassets.md where assets are labeled Not UE only or UE only.
+7. Licensing information about third party audio packs are found here: https://github.com/beknar/tbc-rust/blob/main/docs/third-party-audio-survey.md
+
+## Github Repo
+1. Use the github repo here to store all changes and source code control: https://github.com/beknar/the-beautiful-syndicate
+2. This repo is to remain public
+
+
+
