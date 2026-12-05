@@ -1,0 +1,159 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "hand-authored"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [0, 1, 2, 3, 4, 5, 6]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "piece_bank_wall_0",
+      "mesh": 0,
+      "translation": [-4.0, 1.5, -2.0],
+      "extras": {
+        "tbs": {
+          "health": 100,
+          "material": "concrete",
+          "supports": ["piece_bank_beam_0"],
+          "storey": 0,
+          "role": "wall"
+        }
+      }
+    },
+    {
+      "name": "piece_bank_floor_0",
+      "mesh": 0,
+      "translation": [0.0, 0.2, 0.0],
+      "extras": {
+        "tbs": {
+          "health": 100,
+          "material": "concrete",
+          "supports": ["piece_bank_wall_0"],
+          "storey": 0,
+          "role": "floor"
+        }
+      }
+    },
+    {
+      "name": "piece_bank_window_0",
+      "mesh": 0,
+      "translation": [-4.0, 1.6, 0.5],
+      "extras": {
+        "tbs": {
+          "health": 100,
+          "material": "glass",
+          "supports": [],
+          "storey": 0,
+          "role": "window"
+        }
+      }
+    },
+    {
+      "name": "piece_bank_beam_0",
+      "mesh": 0,
+      "translation": [0.0, 3.0, -2.0],
+      "extras": {
+        "tbs": {
+          "health": 100,
+          "material": "metal",
+          "supports": [],
+          "storey": 0,
+          "role": "beam"
+        }
+      }
+    },
+    {
+      "name": "piece_bank_roof_0",
+      "mesh": 0,
+      "translation": [0.0, 6.0, 0.0],
+      "extras": {
+        "tbs": {
+          "health": 100,
+          "material": "concrete",
+          "supports": ["piece_bank_wall_1"],
+          "storey": 1,
+          "role": "roof"
+        }
+      }
+    },
+    {
+      "name": "piece_bank_wall_1",
+      "mesh": 0,
+      "translation": [4.0, 4.5, -2.0],
+      "extras": {
+        "tbs": {
+          "health": 100,
+          "material": "concrete",
+          "supports": ["piece_bank_beam_0"],
+          "storey": 1,
+          "role": "wall"
+        }
+      }
+    },
+    {
+      "name": "piece_bank_door_0",
+      "mesh": 0,
+      "translation": [-1.0, 1.1, 2.0],
+      "extras": {
+        "tbs": {
+          "health": 100,
+          "material": "metal",
+          "supports": [],
+          "storey": 0,
+          "role": "door"
+        }
+      }
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        {
+          "attributes": { "POSITION": 0 },
+          "indices": 1,
+          "mode": 4
+        }
+      ]
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 3,
+      "type": "VEC3",
+      "min": [0.0, 0.0, 0.0],
+      "max": [1.0, 1.0, 0.0]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5123,
+      "count": 3,
+      "type": "SCALAR"
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 36,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 36,
+      "byteLength": 6,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "byteLength": 44,
+      "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIAAAA="
+    }
+  ]
+}

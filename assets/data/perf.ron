@@ -1,0 +1,6 @@
+(
+    debris_cap: 128,
+    civilian_cap: 200,
+    police_cap: 24,
+    dirty_chunks_per_tick: 1,
+)
