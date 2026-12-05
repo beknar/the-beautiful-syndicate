@@ -1,0 +1,10 @@
+(
+    damaged_at: (
+        concrete: 0.5,
+        glass: 0.4,
+        metal: 0.6,
+        composite: 0.5,
+    ),
+    unsupported_hit: 25.0,
+    floor_roof_extra: 40.0,
+)

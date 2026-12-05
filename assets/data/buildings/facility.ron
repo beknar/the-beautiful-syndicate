@@ -1,0 +1,51 @@
+{
+    "piece_bank_wall_0": (
+        health: 100.0,
+        material: "concrete",
+        supports: ["piece_bank_beam_0"],
+        storey: 0,
+        role: "wall",
+    ),
+    "piece_bank_floor_0": (
+        health: 100.0,
+        material: "concrete",
+        supports: ["piece_bank_wall_0"],
+        storey: 0,
+        role: "floor",
+    ),
+    "piece_bank_window_0": (
+        health: 100.0,
+        material: "glass",
+        supports: [],
+        storey: 0,
+        role: "window",
+    ),
+    "piece_bank_beam_0": (
+        health: 100.0,
+        material: "metal",
+        supports: [],
+        storey: 0,
+        role: "beam",
+    ),
+    "piece_bank_roof_0": (
+        health: 100.0,
+        material: "concrete",
+        supports: ["piece_bank_wall_1"],
+        storey: 1,
+        role: "roof",
+    ),
+    "piece_bank_wall_1": (
+        health: 100.0,
+        material: "concrete",
+        supports: ["piece_bank_beam_0"],
+        storey: 1,
+        role: "wall",
+    ),
+    "piece_bank_door_0": (
+        health: 100.0,
+        material: "metal",
+        supports: [],
+        storey: 0,
+        role: "door",
+    ),
+}
