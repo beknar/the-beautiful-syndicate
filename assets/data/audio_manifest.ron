@@ -1,0 +1,32 @@
+(
+    clips: [
+        (
+            id: "rain",
+            bus: "effects",
+            library: "Sonniss GDC 2026",
+            creator: "The Noisery",
+            path: "assets/third-party/audio/rain/RAINConc_Rain Medium Exterior Splatter City Traffic 6_The Noisery_City Rain.wav",
+        ),
+        (
+            id: "weapon_shot",
+            bus: "effects",
+            library: "Stormwave Sci-Fi Sound Effects Bundle",
+            creator: "Stormwave Audio",
+            path: "assets/third-party/audio/weapons/Sci-Fi Small Ballistic Weapon Shot 4.wav",
+        ),
+        (
+            id: "ui_click",
+            bus: "effects",
+            library: "Stormwave Sci-Fi Sound Effects Bundle",
+            creator: "Stormwave Audio",
+            path: "assets/third-party/audio/ui/Sci-Fi Interface Synthetic Button 1.wav",
+        ),
+        (
+            id: "music",
+            bus: "music",
+            library: "GameDev Market Sci Fi Fantasy Music",
+            creator: "GameDev Market",
+            path: "assets/third-party/audio/music/Action - Inferior Design LOOP.wav",
+        ),
+    ],
+)

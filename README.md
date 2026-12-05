@@ -8,9 +8,15 @@ This repository is public: https://github.com/beknar/the-beautiful-syndicate
 
 ## Status
 
-Documentation baseline. The spec, requirements, and design are in the tree. The game crate is not. There is nothing to build or play yet.
+The game binary covers phases 1 through 4: the isometric squad, modular destruction, the harbor city, and the campaign loop from world map to aftermath. `check-imports` remains the catalog tool. It checks the import tables and does not start the game.
 
-The first code milestone is a Bevy window with a fixed isometric camera and a squad that moves under Rapier. [design.md](design.md) lists the phases after that.
+```text
+cargo test
+cargo build --release
+cargo run --release
+```
+
+The release game is `target/release/the-beautiful-syndicate`. Windowed play is the check for the camera and the mouse. Headless `cargo test` covers the rules.
 
 ## Documents
 
@@ -43,7 +49,7 @@ Missions cover assassination, persuasion, kidnapping, extraction, facility destr
 
 ## Building
 
-Not yet. After Phase 1 lands, the commands are:
+Rust edition 2024. `cargo` is the build. The game crate is `the-beautiful-syndicate`, and the catalog binary is `check-imports`.
 
 ```text
 cargo fmt
@@ -51,8 +57,6 @@ cargo clippy -- -D warnings
 cargo test
 cargo run
 ```
-
-You will need a current stable Rust toolchain (edition 2024).
 
 ## Assets
 

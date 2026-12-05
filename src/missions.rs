@@ -3,6 +3,12 @@ use std::collections::HashSet;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use bevy_rapier3d::prelude::{Collider, KinematicCharacterController, RigidBody};
+
+use crate::campaign::Roster;
+use crate::components::{
+    DrugLevels, HasPersuadertron, Health, SquadMember, Stance, Storey,
+};
 use crate::ron_asset::parse_ron;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -127,8 +133,100 @@ impl Plugin for MissionsPlugin {
                 .expect("all_kinds.ron");
         app.insert_resource(MissionCatalog {
             missions: vec![vertical_slice, all_kinds],
-        });
+        })
+        .insert_resource(MissionOutcome(Outcome::Ongoing))
+        .add_systems(OnEnter(crate::flow::AppFlow::Mission), spawn_roster_squad)
+        .add_systems(FixedUpdate, track_vertical_slice);
     }
+}
+
+#[derive(Component)]
+struct MissionGround;
+
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MissionOutcome(pub Outcome);
+
+fn spawn_roster_squad(
+    mut commands: Commands,
+    squad: Query<(), With<SquadMember>>,
+    ground: Query<(), With<MissionGround>>,
+    roster: Option<Res<Roster>>,
+) {
+    let Some(roster) = roster else {
+        return;
+    };
+    if ground.is_empty() {
+        commands.spawn((
+            MissionGround,
+            Transform::from_xyz(0.0, -0.5, 0.0),
+            RigidBody::Fixed,
+            Collider::cuboid(20.0, 0.5, 20.0),
+        ));
+    }
+    if !squad.is_empty() {
+        return;
+    }
+    for (index, agent) in roster
+        .agents
+        .iter()
+        .filter(|agent| agent.living)
+        .take(4)
+        .enumerate()
+    {
+        let x = (index as f32 - 1.5) * 2.0;
+        let mut entity = commands.spawn((
+            SquadMember {
+                id: agent.id.clone(),
+            },
+            Name::new(agent.name.clone()),
+            Transform::from_xyz(x, 1.1, 0.0),
+            RigidBody::KinematicPositionBased,
+            Collider::capsule_y(0.8, 0.3),
+            KinematicCharacterController::default(),
+            Health {
+                current: 100.0,
+                max: 100.0,
+            },
+            Stance::Aggressive,
+            DrugLevels {
+                adrenaline: agent.adrenaline,
+                perception: agent.perception,
+                intelligence: agent.intelligence,
+            },
+            Storey(0),
+        ));
+        if agent.cybernetic == "persuadertron" {
+            entity.insert(HasPersuadertron);
+        }
+    }
+}
+
+fn track_vertical_slice(
+    catalog: Res<MissionCatalog>,
+    mut outcome: ResMut<MissionOutcome>,
+    pieces: Query<(&crate::components::BuildingPiece, &Health)>,
+    squad: Query<&Transform, With<SquadMember>>,
+) {
+    let Some(mission) = catalog.get("vertical_slice") else {
+        return;
+    };
+    let mut world = MissionWorld {
+        squad_alive: squad.iter().count() as u32,
+        ..Default::default()
+    };
+    for (piece, health) in &pieces {
+        if health.current <= 0.0 {
+            world.destroyed.insert(piece.name.clone());
+        }
+    }
+    let volume = Vec3::new(6.0, 0.0, 6.0);
+    if squad.iter().any(|transform| {
+        let flat = transform.translation - volume;
+        flat.x.abs() <= 2.0 && flat.z.abs() <= 2.0
+    }) {
+        world.in_volume.insert("squad".to_string());
+    }
+    outcome.0 = evaluate(&mission.objectives, &world);
 }
 
 #[cfg(test)]
@@ -305,5 +403,22 @@ mod tests {
         targets.sort_unstable();
         targets.dedup();
         assert_eq!(targets.len(), KINDS.len());
+    }
+
+    #[test]
+    fn destroying_the_wall_and_standing_in_the_volume_succeeds() {
+        let mission: MissionDef =
+            parse_ron(include_str!("../assets/data/missions/vertical_slice.ron")).unwrap();
+        let ongoing = MissionWorld {
+            squad_alive: 1,
+            ..Default::default()
+        };
+        assert_eq!(evaluate(&mission.objectives, &ongoing), Outcome::Ongoing);
+        let mut done = ongoing;
+        done.destroyed.insert("piece_bank_wall_0".to_string());
+        done.in_volume.insert("squad".to_string());
+        assert_eq!(evaluate(&mission.objectives, &done), Outcome::Success);
+        done.squad_alive = 0;
+        assert_eq!(evaluate(&mission.objectives, &done), Outcome::Failure);
     }
 }

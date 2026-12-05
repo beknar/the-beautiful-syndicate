@@ -6,9 +6,9 @@ The game is **The Beautiful Syndicate**: an isometric real-time tactics game in 
 
 ## Current state
 
-The repository holds the spec and these documents. There is no Cargo package yet. The first implementation task is Phase 1 in [design.md](design.md): a binary, an orthographic isometric camera, and selectable agents that move with Rapier.
+Phases 1 through 4 are in the game binary `the-beautiful-syndicate`. `check-imports` remains the catalog tool for `assets/data/imports`. Do not fold that checker back into the game binary.
 
-Stay inside the current phase. A later phase starts when the previous phase meets the acceptance checks in [requirements.md](requirements.md).
+The shipping check is `cargo test` and `cargo build --release`. A windowed `cargo run` is still the check for the camera, the mouse, and anything that needs a GPU.
 
 ## Stack
 
