@@ -1,0 +1,5 @@
+(
+    revolt_at: 0.75,
+    unrest_gain: 0.05,
+    calm_per_tick: 0.01,
+)

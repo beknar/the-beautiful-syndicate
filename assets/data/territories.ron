@@ -1,0 +1,12 @@
+(
+    territories: [
+        (
+            id: "harbor",
+            display_name: "Harbor",
+            base_income: 100.0,
+            tax_rate: 0.2,
+            owner: "rival",
+            mission: "vertical_slice",
+        ),
+    ],
+)
