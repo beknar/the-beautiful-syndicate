@@ -1,0 +1,6 @@
+(
+    cell_size: 4.0,
+    alert_decay_per_second: 0.05,
+    police_cap: 24,
+    despawn_distance: 80.0,
+)
