@@ -1,0 +1,26 @@
+(
+    id: "vertical_slice",
+    territory: "harbor",
+    objectives: [
+        (
+            id: "destroy_wall",
+            kind: FacilityDestruction,
+            target: "piece_bank_wall_0",
+            count: 1,
+            required: true,
+        ),
+        (
+            id: "extract",
+            kind: Extraction,
+            target: "squad",
+            count: 1,
+            required: true,
+        ),
+    ],
+    rewards: (
+        funds: 50,
+        research: 5,
+    ),
+    captures: ["captured_sidearm"],
+    rain: true,
+)

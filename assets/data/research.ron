@@ -1,0 +1,9 @@
+(
+    nodes: [
+        (
+            id: "sidearm",
+            cost: 10,
+            unlock: "weapon_sidearm",
+        ),
+    ],
+)

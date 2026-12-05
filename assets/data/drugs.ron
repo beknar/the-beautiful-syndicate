@@ -1,0 +1,8 @@
+(
+    step: 0.25,
+    decay_per_second: 0.02,
+    adrenaline_speed: 0.5,
+    perception_radius: 8.0,
+    intelligence_persuasion: 0.5,
+    intelligence_research: 0.25,
+)
