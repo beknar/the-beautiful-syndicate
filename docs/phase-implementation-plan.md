@@ -6,12 +6,12 @@ The public repository stays free of purchased pack bytes. CC0 Kenney files alrea
 
 ## Pins
 
-Confirmed on 2026-12-05 from the crates.io metadata for `bevy_rapier3d` 0.37.0: that crate depends on `bevy` 0.20. Use these pins:
+Confirmed on 2026-12-05 from the crates.io metadata for `bevy_rapier3d` 0.37.0: that crate depends on `bevy` 0.20. Use these pins. Leave Rapier's default features off. They pull the debug renderer, which asks for gizmo resources the headless tests do not install.
 
 | Crate | Version |
 | --- | --- |
 | `bevy` | 0.20 |
-| `bevy_rapier3d` | 0.37 |
+| `bevy_rapier3d` | 0.37, default features off, feature `dim3` |
 | `ron` | 0.12 |
 | `serde` | 1 |
 
