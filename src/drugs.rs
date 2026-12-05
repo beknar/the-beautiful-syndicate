@@ -25,6 +25,25 @@ pub fn speed_multiplier(adrenaline: f32, curves: &DrugCurves) -> f32 {
     1.0 + adrenaline * curves.adrenaline_speed
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrugHotkey {
+    Adrenaline,
+    Perception,
+    Intelligence,
+}
+
+pub fn apply_drug_hotkey(
+    levels: &mut crate::components::DrugLevels,
+    key: DrugHotkey,
+    step: f32,
+) {
+    match key {
+        DrugHotkey::Adrenaline => levels.adrenaline = inject(levels.adrenaline, step),
+        DrugHotkey::Perception => levels.perception = inject(levels.perception, step),
+        DrugHotkey::Intelligence => levels.intelligence = inject(levels.intelligence, step),
+    }
+}
+
 pub struct DrugsPlugin;
 
 impl Plugin for DrugsPlugin {
@@ -54,6 +73,16 @@ mod tests {
             intelligence_research: 0.25,
         };
         assert_eq!(speed_multiplier(1.0, &curves), 1.5);
+
+        let mut levels = crate::components::DrugLevels::default();
+        apply_drug_hotkey(&mut levels, DrugHotkey::Adrenaline, 0.25);
+        assert_eq!(levels.adrenaline, 0.25);
+        apply_drug_hotkey(&mut levels, DrugHotkey::Adrenaline, 1.0);
+        assert_eq!(levels.adrenaline, 1.0);
+        apply_drug_hotkey(&mut levels, DrugHotkey::Perception, 0.25);
+        apply_drug_hotkey(&mut levels, DrugHotkey::Intelligence, 0.25);
+        assert_eq!(levels.perception, 0.25);
+        assert_eq!(levels.intelligence, 0.25);
     }
 
     #[test]

@@ -2,9 +2,9 @@ use bevy::prelude::*;
 
 #[derive(States, Clone, Copy, Eq, PartialEq, Hash, Debug, Default)]
 pub enum AppFlow {
+    #[default]
     WorldMap,
     Briefing,
-    #[default]
     Mission,
     Aftermath,
 }
