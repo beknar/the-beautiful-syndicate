@@ -1,0 +1,10 @@
+[package]
+name = "the-beautiful-syndicate"
+version = "0.1.0"
+edition = "2024"
+description = "Asset catalog checker for The Beautiful Syndicate"
+publish = false
+
+[[bin]]
+name = "the-beautiful-syndicate"
+path = "src/main.rs"
