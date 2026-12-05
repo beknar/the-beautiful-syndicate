@@ -134,6 +134,35 @@ pub struct MissionReport {
     pub claim_owner: String,
 }
 
+pub fn tax_all(state: &mut CampaignState, economy: &Economy) {
+    for territory in &mut state.territories {
+        tax_tick(territory, economy);
+    }
+}
+
+#[derive(Resource, Clone, Debug)]
+pub struct SavePath(pub String);
+
+impl Default for SavePath {
+    fn default() -> Self {
+        Self("saves/campaign.ron".to_string())
+    }
+}
+
+pub fn save_campaign_string(state: &CampaignState) -> String {
+    ron::ser::to_string_pretty(state, ron::ser::PrettyConfig::default())
+        .unwrap_or_else(|err| panic!("campaign save: {err}"))
+}
+
+pub fn write_campaign_file(state: &CampaignState, path: &std::path::Path) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    std::fs::write(path, save_campaign_string(state))
+}
+
 pub fn commit_report(state: &mut CampaignState, report: &MissionReport) {
     if !report.success {
         return;
@@ -251,8 +280,31 @@ impl Plugin for CampaignPlugin {
             .insert_resource(roster)
             .insert_resource(territories)
             .insert_resource(corporations)
-            .insert_resource(state);
+            .insert_resource(state)
+            .init_resource::<SavePath>()
+            .add_systems(OnExit(crate::flow::AppFlow::WorldMap), persist_on_leave_map)
+            .add_systems(OnEnter(crate::flow::AppFlow::Aftermath), persist_aftermath);
     }
+}
+
+fn persist_on_leave_map(
+    mut state: ResMut<CampaignState>,
+    economy: Res<Economy>,
+    path: Res<SavePath>,
+) {
+    tax_all(&mut state, &economy);
+    let _ = write_campaign_file(&state, std::path::Path::new(&path.0));
+}
+
+fn persist_aftermath(
+    mut state: ResMut<CampaignState>,
+    report: Option<Res<MissionReport>>,
+    path: Res<SavePath>,
+) {
+    if let Some(report) = report.as_deref() {
+        commit_report(&mut state, report);
+    }
+    let _ = write_campaign_file(&state, std::path::Path::new(&path.0));
 }
 
 fn must_parse<T: DeserializeOwned>(text: &str, label: &str) -> T {
@@ -414,6 +466,48 @@ mod tests {
         assert_eq!(living, vec!["a1".to_string(), "a3".to_string()]);
         assert_eq!(state.inventory, vec!["captured_sidearm".to_string()]);
         assert_eq!(state.completed, vec!["sidearm".to_string()]);
+    }
+
+    #[test]
+    fn leaving_the_map_and_a_successful_report_persist() {
+        let economy = Economy {
+            revolt_at: 0.75,
+            unrest_gain: 0.05,
+            calm_per_tick: 0.0,
+        };
+        let mut state = CampaignState {
+            funds: 10,
+            research_points: 0,
+            completed: Vec::new(),
+            roster: vec![agent("a1", "Ada"), agent("a2", "Brill")],
+            territories: vec![territory(0.0, false)],
+            inventory: Vec::new(),
+        };
+        state.territories[0].tax_rate = 0.2;
+        state.territories[0].base_income = 100.0;
+        tax_all(&mut state, &economy);
+        assert!(state.territories[0].unrest > 0.0);
+        let path = std::env::temp_dir().join("tbs-campaign-pr8.ron");
+        write_campaign_file(&state, &path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("harbor"));
+        let _ = std::fs::remove_file(&path);
+        let report = MissionReport {
+            success: true,
+            funds: 50,
+            research: 0,
+            dead: vec!["a2".into()],
+            captures: Vec::new(),
+            territory: "harbor".into(),
+            claim_owner: "player".into(),
+        };
+        commit_report(&mut state, &report);
+        assert_eq!(state.territories[0].owner, "player");
+        let living: Vec<_> = briefing_roster(&state.roster)
+            .into_iter()
+            .map(|agent| agent.id)
+            .collect();
+        assert_eq!(living, vec!["a1".to_string()]);
     }
 
     #[test]

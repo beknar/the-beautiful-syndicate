@@ -7,6 +7,7 @@ use crate::camera::IsometricCamera;
 use crate::components::{
     AimOrder, DrugLevels, Firing, FollowLeader, Health, MoveOrder, Selection, SquadMember, Stance,
 };
+use crate::drugs::{apply_drug_hotkey, DrugCurves, DrugHotkey};
 use crate::flow::AppFlow;
 
 const MOVE_SPEED: f32 = 4.0;
@@ -41,7 +42,62 @@ impl Plugin for AgentsPlugin {
         .add_systems(
             PostUpdate,
             keep_feet_on_ground.before(PhysicsSet::SyncBackend),
+        )
+        .add_systems(
+            Update,
+            apply_mission_hotkeys.run_if(in_state(AppFlow::Mission)),
         );
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StanceHotkey {
+    Aggressive,
+    Defensive,
+    Follow,
+    Hold,
+}
+
+pub fn stance_from_hotkey(key: StanceHotkey) -> Stance {
+    match key {
+        StanceHotkey::Aggressive => Stance::Aggressive,
+        StanceHotkey::Defensive => Stance::Defensive,
+        StanceHotkey::Follow => Stance::Follow,
+        StanceHotkey::Hold => Stance::Hold,
+    }
+}
+
+fn apply_mission_hotkeys(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    curves: Option<Res<DrugCurves>>,
+    mut agents: Query<(&mut DrugLevels, &mut Stance), With<Selection>>,
+) {
+    let Some(keys) = keys else {
+        return;
+    };
+    let step = curves.as_deref().map(|curves| curves.step).unwrap_or(0.25);
+    for (mut levels, mut stance) in &mut agents {
+        if keys.just_pressed(KeyCode::Digit1) {
+            apply_drug_hotkey(&mut levels, DrugHotkey::Adrenaline, step);
+        }
+        if keys.just_pressed(KeyCode::Digit2) {
+            apply_drug_hotkey(&mut levels, DrugHotkey::Perception, step);
+        }
+        if keys.just_pressed(KeyCode::Digit3) {
+            apply_drug_hotkey(&mut levels, DrugHotkey::Intelligence, step);
+        }
+        if keys.just_pressed(KeyCode::KeyQ) {
+            *stance = stance_from_hotkey(StanceHotkey::Aggressive);
+        }
+        if keys.just_pressed(KeyCode::KeyW) {
+            *stance = stance_from_hotkey(StanceHotkey::Defensive);
+        }
+        if keys.just_pressed(KeyCode::KeyE) {
+            *stance = stance_from_hotkey(StanceHotkey::Follow);
+        }
+        if keys.just_pressed(KeyCode::KeyR) {
+            *stance = stance_from_hotkey(StanceHotkey::Hold);
+        }
     }
 }
 
@@ -515,6 +571,13 @@ mod tests {
             Some(Vec3::new(2.0, 0.0, 0.0))
         );
         assert!(follow_point(Vec3::ZERO, Vec3::new(0.1, 1.0, 0.0)).is_none());
+        assert_eq!(
+            stance_from_hotkey(StanceHotkey::Aggressive),
+            Stance::Aggressive
+        );
+        assert_eq!(stance_from_hotkey(StanceHotkey::Defensive), Stance::Defensive);
+        assert_eq!(stance_from_hotkey(StanceHotkey::Follow), Stance::Follow);
+        assert_eq!(stance_from_hotkey(StanceHotkey::Hold), Stance::Hold);
     }
 
     #[test]
