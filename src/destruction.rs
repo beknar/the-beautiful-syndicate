@@ -17,14 +17,22 @@ impl Plugin for DestructionPlugin {
         let perf: PerfBudget =
             ron::from_str(include_str!("../assets/data/perf.ron")).expect("perf.ron");
         let debris_cap = perf.debris_cap;
+        let palette: DistrictPalette =
+            ron::from_str(include_str!("../assets/data/palettes/harbor.ron")).expect("harbor palette");
         app.insert_resource(CollapseEnabled(false))
             .insert_resource(tuning)
             .insert_resource(perf)
+            .insert_resource(palette)
             .insert_resource(DebrisBudget::new(debris_cap))
             .add_systems(Startup, load_and_spawn_facility)
-            .add_systems(OnEnter(AppFlow::Mission), load_and_spawn_facility)
-            .add_systems(FixedUpdate, collapse_supports);
+            .add_systems(OnEnter(AppFlow::Mission), (load_and_spawn_facility, enable_collapse))
+            .add_systems(FixedUpdate, collapse_supports)
+            .add_systems(Update, hide_upper_storeys);
     }
+}
+
+fn enable_collapse(mut enabled: ResMut<CollapseEnabled>) {
+    enabled.0 = true;
 }
 
 #[derive(Deserialize, Clone, Debug, Resource)]
@@ -346,6 +354,7 @@ fn load_and_spawn_facility(
     existing: Query<(), With<BuildingPiece>>,
     mut meshes: Option<ResMut<Assets<Mesh>>>,
     mut materials: Option<ResMut<Assets<StandardMaterial>>>,
+    palette: Option<Res<DistrictPalette>>,
 ) {
     let (pieces, translations) = if let Some(loaded) = loaded.as_ref() {
         (loaded.pieces.clone(), loaded.translations.clone())
@@ -369,6 +378,7 @@ fn load_and_spawn_facility(
         materials.as_deref_mut(),
         &pieces,
         &translations,
+        palette.as_deref(),
     );
 }
 
@@ -378,6 +388,7 @@ fn spawn_piece_visuals(
     mut materials: Option<&mut Assets<StandardMaterial>>,
     pieces: &[Piece],
     translations: &[[f32; 3]],
+    palette: Option<&DistrictPalette>,
 ) {
     let mut spawned = Vec::with_capacity(pieces.len());
     for (index, piece) in pieces.iter().enumerate() {
@@ -404,7 +415,7 @@ fn spawn_piece_visuals(
         ));
         if let Some(materials) = materials.as_mut() {
             entity.insert(MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: material_color(piece.material),
+                base_color: color_for(piece.material, palette),
                 ..default()
             })));
         }
@@ -437,12 +448,57 @@ fn piece_extents(role: PieceRole) -> (f32, f32, f32) {
     }
 }
 
+#[derive(Deserialize, Clone, Debug, Resource)]
+pub struct DistrictPalette {
+    pub base: [[f32; 3]; 3],
+    pub neon: [f32; 3],
+    pub wet_roughness: [f32; 2],
+}
+
+pub fn palette_color(material: MaterialKind, palette: &DistrictPalette) -> Color {
+    let rgb = match material {
+        MaterialKind::Concrete => palette.base[2],
+        MaterialKind::Glass => palette.neon,
+        MaterialKind::Metal => palette.base[1],
+        MaterialKind::Composite => palette.base[0],
+    };
+    Color::srgb(rgb[0], rgb[1], rgb[2])
+}
+
+/// A shell piece above the selected storey is hidden. This does not change the orthographic rig.
+pub fn shell_visible(piece_storey: i32, selected_storey: i32) -> bool {
+    piece_storey <= selected_storey
+}
+
 fn material_color(material: MaterialKind) -> Color {
     match material {
         MaterialKind::Concrete => Color::srgb(0.45, 0.45, 0.48),
         MaterialKind::Glass => Color::srgb(0.55, 0.75, 0.85),
         MaterialKind::Metal => Color::srgb(0.55, 0.58, 0.62),
         MaterialKind::Composite => Color::srgb(0.32, 0.30, 0.28),
+    }
+}
+
+fn color_for(material: MaterialKind, palette: Option<&DistrictPalette>) -> Color {
+    match palette {
+        Some(palette) => palette_color(material, palette),
+        None => material_color(material),
+    }
+}
+
+fn hide_upper_storeys(
+    selected: Query<&crate::components::Storey, With<crate::components::Selection>>,
+    mut shells: Query<(&BuildingPiece, &mut Visibility)>,
+) {
+    let Some(storey) = selected.iter().map(|storey| storey.0).min() else {
+        return;
+    };
+    for (piece, mut visibility) in &mut shells {
+        *visibility = if shell_visible(piece.storey, storey) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
     }
 }
 
@@ -666,5 +722,21 @@ mod tests {
                 .any(|piece| piece.name == "piece_bank_wall_0")
         );
         assert_eq!(world.resource::<DebrisBudget>().cap, 128);
+    }
+
+    #[test]
+    fn palette_colors_glass_with_neon_and_hides_the_roof_above_the_agent() {
+        let palette: DistrictPalette =
+            ron::from_str(include_str!("../assets/data/palettes/harbor.ron")).unwrap();
+        assert_eq!(palette.neon, [0.1, 0.8, 0.7]);
+        assert_eq!(palette.wet_roughness, [0.15, 0.45]);
+        let glass = palette_color(MaterialKind::Glass, &palette);
+        let Color::Srgba(glass) = glass else {
+            panic!("palette color is srgb");
+        };
+        assert!((glass.red - 0.1).abs() < 1e-4);
+        assert!(shell_visible(0, 0));
+        assert!(!shell_visible(1, 0));
+        assert!(shell_visible(1, 1));
     }
 }

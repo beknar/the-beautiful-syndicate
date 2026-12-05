@@ -1,8 +1,10 @@
 use bevy::prelude::*;
 
 use crate::campaign::{briefing_roster, AgentRecord, CampaignState};
-use crate::components::DrugLevels;
+use crate::city::toggle_door;
+use crate::components::{CommandeerOrder, Door, DrugLevels, Selection, Vehicle};
 use crate::flow::AppFlow;
+use crate::navigation::Grid;
 
 pub struct UiPlugin;
 
@@ -11,9 +13,16 @@ impl Plugin for UiPlugin {
         app.add_systems(OnEnter(AppFlow::WorldMap), show_world_map)
             .add_systems(OnEnter(AppFlow::Briefing), show_briefing)
             .add_systems(OnEnter(AppFlow::Mission), show_hud)
-            .add_systems(OnEnter(AppFlow::Aftermath), show_aftermath);
+            .add_systems(OnEnter(AppFlow::Aftermath), show_aftermath)
+            .add_systems(
+                Update,
+                (commandeer_nearest, toggle_nearest_door).run_if(in_state(AppFlow::Mission)),
+            );
     }
 }
+
+#[derive(Component)]
+pub struct Minimap;
 
 #[derive(Component)]
 pub struct WorldMapScreen;
@@ -67,6 +76,22 @@ pub fn hud_line(health: f32, drugs: &DrugLevels) -> String {
     )
 }
 
+pub fn minimap_line(objective: &str, threat_inside: bool) -> String {
+    if threat_inside {
+        format!("minimap {objective} threat")
+    } else {
+        format!("minimap {objective}")
+    }
+}
+
+pub fn nearest_within(distances: &[(Entity, f32)], limit: f32) -> Option<Entity> {
+    distances
+        .iter()
+        .filter(|(_, distance)| *distance <= limit)
+        .min_by(|left, right| left.1.total_cmp(&right.1))
+        .map(|(entity, _)| *entity)
+}
+
 pub fn aftermath_lines(state: &CampaignState) -> Vec<String> {
     let mut lines = vec![format!("funds {}", state.funds)];
     for territory in &state.territories {
@@ -113,7 +138,8 @@ fn show_hud(
 ) {
     clear_screens(&mut commands, &screens);
     let text = hud_line(100.0, &DrugLevels::default());
-    commands.spawn((MissionHud, ScreenCopy(text)));
+    let map = minimap_line("extract", false);
+    commands.spawn((MissionHud, ScreenCopy(format!("{text}\n{map}"))));
 }
 
 fn show_aftermath(
@@ -127,6 +153,65 @@ fn show_aftermath(
         .map(|state| aftermath_lines(state).join("\n"))
         .unwrap_or_else(|| "aftermath".to_string());
     commands.spawn((AftermathScreen, ScreenCopy(text)));
+}
+
+fn commandeer_nearest(
+    mut commands: Commands,
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    agents: Query<(Entity, &Transform), With<Selection>>,
+    vehicles: Query<(Entity, &Transform), With<Vehicle>>,
+) {
+    let Some(keys) = keys else {
+        return;
+    };
+    if !keys.just_pressed(KeyCode::KeyG) {
+        return;
+    }
+    let Some((agent, origin)) = agents.iter().next() else {
+        return;
+    };
+    let distances: Vec<_> = vehicles
+        .iter()
+        .map(|(vehicle, transform)| {
+            (vehicle, origin.translation.distance(transform.translation))
+        })
+        .collect();
+    if let Some(vehicle) = nearest_within(&distances, 3.0) {
+        commands.entity(agent).insert(CommandeerOrder { vehicle });
+    }
+}
+
+fn toggle_nearest_door(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    agents: Query<&Transform, With<Selection>>,
+    mut doors: Query<(Entity, &mut Door)>,
+    mut grid: Option<ResMut<Grid>>,
+) {
+    let Some(keys) = keys else {
+        return;
+    };
+    if !keys.just_pressed(KeyCode::KeyT) {
+        return;
+    }
+    let Some(grid) = grid.as_deref_mut() else {
+        return;
+    };
+    let Some(origin) = agents.iter().next() else {
+        return;
+    };
+    let distances: Vec<(Entity, f32)> = doors
+        .iter()
+        .map(|(entity, door)| {
+            let at = Vec3::new(door.cell.x as f32, origin.translation.y, door.cell.y as f32);
+            (entity, origin.translation.distance(at))
+        })
+        .collect();
+    let Some(entity) = nearest_within(&distances, 2.0) else {
+        return;
+    };
+    if let Ok((_, mut door)) = doors.get_mut(entity) {
+        let _ = toggle_door(grid, &mut door);
+    }
 }
 
 #[cfg(test)]
@@ -177,6 +262,11 @@ mod tests {
         assert!(briefing_lines(&dead.roster).is_empty());
         assert!(briefing_lines(&state.roster)[0].contains("Ada"));
         assert!(hud_line(80.0, &DrugLevels::default()).contains("health 80"));
+        assert_eq!(minimap_line("extract", true), "minimap extract threat");
+        let near = Entity::from_raw_u32(1).unwrap();
+        let far = Entity::from_raw_u32(2).unwrap();
+        assert_eq!(nearest_within(&[(far, 4.0), (near, 1.5)], 3.0), Some(near));
+        assert!(nearest_within(&[(far, 4.0)], 3.0).is_none());
         assert!(aftermath_lines(&state).join(" ").contains("rival"));
     }
 
