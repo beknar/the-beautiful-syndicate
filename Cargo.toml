@@ -2,9 +2,24 @@
 name = "the-beautiful-syndicate"
 version = "0.1.0"
 edition = "2024"
-description = "Asset catalog checker for The Beautiful Syndicate"
+description = "Isometric real-time tactics"
 publish = false
+
+[lib]
+name = "the_beautiful_syndicate"
+path = "src/lib.rs"
 
 [[bin]]
 name = "the-beautiful-syndicate"
 path = "src/main.rs"
+
+[[bin]]
+name = "check-imports"
+path = "src/bin/check_imports.rs"
+
+[dependencies]
+bevy = "0.20"
+# dim3 only. The default set pulls the debug renderer, which needs gizmo resources the headless tests do not install.
+bevy_rapier3d = { version = "0.37", default-features = false, features = ["dim3"] }
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
