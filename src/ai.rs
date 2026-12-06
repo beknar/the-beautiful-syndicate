@@ -68,6 +68,9 @@ pub fn step_police(
     }
 }
 
+/// On the harbor street, inside the default isometric frame once the camera eases onto the squad.
+pub const POLICE_SPAWN: Vec3 = Vec3::new(3.0, 1.1, 7.0);
+
 fn spawn_police(mut commands: Commands, police: Query<(), With<Police>>) {
     if !police.is_empty() {
         return;
@@ -75,7 +78,7 @@ fn spawn_police(mut commands: Commands, police: Query<(), With<Police>>) {
     commands.spawn((
         Police,
         Hostile,
-        Transform::from_xyz(8.0, 1.1, 8.0),
+        Transform::from_translation(POLICE_SPAWN),
         PoliceMind {
             state: PoliceState::Patrol,
             search_remaining: 0.0,

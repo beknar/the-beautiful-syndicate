@@ -1,6 +1,7 @@
 use bevy::gltf::GltfAssetLabel;
+use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
-use bevy::world_serialization::WorldAssetRoot;
+use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 
 use crate::components::{Civilian, Police, SquadMember, Vehicle};
 use crate::flow::AppFlow;
@@ -27,8 +28,6 @@ const ROAD_STRAIGHT: &str = "kenney/city-kit-roads/Models/GLB format/road-straig
 const ROAD_CROSS: &str = "kenney/city-kit-roads/Models/GLB format/road-crossroad.glb";
 const BUILDING_A: &str = "kenney/city-kit-commercial/Models/GLB format/building-a.glb";
 const BUILDING_D: &str = "kenney/city-kit-commercial/Models/GLB format/building-d.glb";
-const BUILDING_E: &str = "kenney/city-kit-commercial/Models/GLB format/building-e.glb";
-const BUILDING_LOW: &str = "kenney/city-kit-commercial/Models/GLB format/low-detail-building-a.glb";
 const LIGHT: &str = "kenney/city-kit-roads/Models/GLB format/light-square.glb";
 const CONE: &str = "kenney/city-kit-roads/Models/GLB format/construction-cone.glb";
 
@@ -45,7 +44,11 @@ pub struct DressingPlugin;
 
 impl Plugin for DressingPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppFlow::Mission), (spawn_streets, dress_actors));
+        // Actors spawn in other OnEnter systems. Dressing on Update sees them
+        // after that set, including when those spawns are ordered ambiguously.
+        app.add_systems(OnEnter(AppFlow::Mission), spawn_streets)
+            .add_systems(Update, dress_actors)
+            .add_observer(show_bind_pose);
     }
 }
 
@@ -67,36 +70,30 @@ pub fn clears_facility(position: Vec3) -> bool {
 pub fn harbor_streets() -> Vec<StreetProp> {
     let mut props = Vec::new();
     let road_y = 0.02;
-    for step in -2..=5 {
+    // East-west street in front of the squad. The default ortho frame does not reach z = 12.
+    let street_z = 7.0;
+    for step in -1..=2 {
         let x = step as f32 * 4.0;
-        let cross = (x - 12.0).abs() < 0.1;
+        let cross = (x - 8.0).abs() < 0.1;
         props.push(StreetProp {
             path: if cross { ROAD_CROSS } else { ROAD_STRAIGHT },
-            translation: Vec3::new(x, road_y, 12.0),
+            translation: Vec3::new(x, road_y, street_z),
             scale: 4.0,
             yaw: 0.0,
         });
     }
-    for step in -1..=5 {
-        let z = step as f32 * 4.0;
-        if (z - 12.0).abs() < 0.1 {
-            continue;
-        }
-        props.push(StreetProp {
-            path: ROAD_STRAIGHT,
-            translation: Vec3::new(12.0, road_y, z),
-            scale: 4.0,
-            yaw: std::f32::consts::FRAC_PI_2,
-        });
-    }
+    props.push(StreetProp {
+        path: ROAD_STRAIGHT,
+        translation: Vec3::new(8.0, road_y, 3.0),
+        scale: 4.0,
+        yaw: std::f32::consts::FRAC_PI_2,
+    });
     let blocks = [
-        (BUILDING_A, Vec3::new(-6.0, 0.0, 20.0), 8.0),
-        (BUILDING_D, Vec3::new(4.0, 0.0, 20.0), 8.0),
-        (BUILDING_E, Vec3::new(22.0, 0.0, 12.0), 8.0),
-        (BUILDING_LOW, Vec3::new(22.0, 0.0, 2.0), 8.0),
-        (LIGHT, Vec3::new(-2.0, 0.0, 16.0), 4.0),
-        (LIGHT, Vec3::new(16.0, 0.0, 16.0), 4.0),
-        (CONE, Vec3::new(8.0, 0.0, 8.0), 3.0),
+        (BUILDING_A, Vec3::new(-2.0, 0.0, 12.0), 5.0),
+        (BUILDING_D, Vec3::new(8.0, 0.0, 0.0), 5.0),
+        (LIGHT, Vec3::new(0.0, 0.0, 11.0), 3.0),
+        (LIGHT, Vec3::new(-4.0, 0.0, 11.0), 3.0),
+        (CONE, Vec3::new(5.0, 0.0, 9.0), 2.0),
     ];
     for (path, translation, scale) in blocks {
         props.push(StreetProp {
@@ -109,10 +106,39 @@ pub fn harbor_streets() -> Vec<StreetProp> {
     props
 }
 
+/// Kenney mini-characters are skinned, and this slice does not play their clips.
+/// The POSITION vertices are already the standing pose. Dropping only `SkinnedMesh`
+/// leaves the joint attributes on the mesh, so the renderer still selects the skinned
+/// pipeline and then aborts. Strip those attributes and draw the pose as a static mesh.
+fn show_bind_pose(
+    ready: On<WorldInstanceReady>,
+    children: Query<&Children>,
+    skinned: Query<&Mesh3d, With<SkinnedMesh>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut commands: Commands,
+) {
+    for entity in children.iter_descendants(ready.entity) {
+        let Ok(mesh) = skinned.get(entity) else {
+            continue;
+        };
+        let Some(source) = meshes.get(mesh).cloned() else {
+            continue;
+        };
+        let mut baked = source;
+        baked.remove_attribute(Mesh::ATTRIBUTE_JOINT_INDEX);
+        baked.remove_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT);
+        let handle = meshes.add(baked);
+        commands
+            .entity(entity)
+            .remove::<SkinnedMesh>()
+            .insert((Mesh3d(handle), Visibility::Visible));
+    }
+}
+
 fn scene_root(server: &AssetServer, path: &'static str) -> impl Bundle {
     (
         WorldAssetRoot(server.load(GltfAssetLabel::Scene(0).from_asset(path))),
-        Visibility::default(),
+        Visibility::Visible,
     )
 }
 
@@ -128,7 +154,7 @@ fn spawn_streets(
         return;
     };
     let root = commands
-        .spawn((StreetRoot, Transform::default(), Visibility::default()))
+        .spawn((StreetRoot, Transform::default(), Visibility::Visible))
         .id();
     for prop in harbor_streets() {
         commands.entity(root).with_children(|parent| {
@@ -197,7 +223,7 @@ fn dress_actors(
     for entity in &vehicles {
         commands
             .entity(entity)
-            .insert(Dressed)
+            .insert((Dressed, Visibility::Visible))
             .with_children(|parent| {
                 parent.spawn((
                     scene_root(&server, SEDAN),
@@ -221,7 +247,7 @@ fn attach_character(
 ) {
     commands
         .entity(entity)
-        .insert(Dressed)
+        .insert((Dressed, Visibility::Visible))
         .with_children(|parent| {
             parent.spawn((
                 scene_root(server, path),
@@ -241,17 +267,16 @@ mod tests {
     #[test]
     fn characters_and_streets_are_on_disk_and_clear_the_facility() {
         assert!((CHARACTER_SCALE * MESH_HEIGHT - TARGET_HEIGHT).abs() < 0.001);
-        assert!(
-            std::path::Path::new("assets/kenney/mini-characters/character-male-a.glb").exists()
-        );
-        assert!(
-            std::path::Path::new(
-                "assets/kenney/city-kit-roads/Models/GLB format/road-straight.glb"
-            )
-            .exists()
-        );
+        for path in SQUAD_CHARACTERS.into_iter().chain([
+            CIVILIAN_CHARACTER,
+            POLICE_CHARACTER,
+            SEDAN,
+            ROAD_STRAIGHT,
+        ]) {
+            assert_glb_textures(path);
+        }
         let streets = harbor_streets();
-        assert!(streets.len() > 8);
+        assert!(streets.len() > 4);
         assert!(
             streets
                 .iter()
@@ -260,5 +285,69 @@ mod tests {
         assert!(streets.iter().all(|prop| clears_facility(prop.translation)));
         assert_eq!(character_for_index(0), SQUAD_CHARACTERS[0]);
         assert_eq!(character_for_index(4), SQUAD_CHARACTERS[0]);
+    }
+
+    #[test]
+    fn cast_and_streets_sit_in_the_default_frame() {
+        use crate::camera::{IsometricRig, frame_contains};
+        use crate::missions::SQUAD_SPAWN_Z;
+
+        let rig = IsometricRig {
+            focus: Vec3::new(0.0, 1.1, SQUAD_SPAWN_Z),
+            ..IsometricRig::default()
+        };
+        // 3:2 is narrower than the usual window, so a pass still shows on a wide monitor.
+        let aspect = 1.5;
+        for index in 0..4 {
+            let x = (index as f32 - 1.5) * 2.0;
+            let point = Vec3::new(x, 1.1, SQUAD_SPAWN_Z);
+            assert!(frame_contains(&rig, point, aspect), "squad {point}");
+        }
+        assert!(
+            frame_contains(&rig, crate::ai::POLICE_SPAWN, aspect),
+            "police {}",
+            crate::ai::POLICE_SPAWN
+        );
+        for prop in harbor_streets() {
+            assert!(
+                frame_contains(&rig, prop.translation, aspect),
+                "{} at {}",
+                prop.path,
+                prop.translation
+            );
+        }
+    }
+
+    /// Kenney GLBs reference `Textures/colormap.png` beside the file. A missing image
+    /// leaves the material unloaded, so the mesh never draws.
+    fn assert_glb_textures(asset_rel: &str) {
+        let path = std::path::Path::new("assets").join(asset_rel);
+        let bytes = std::fs::read(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+        assert!(bytes.len() > 20, "{}", path.display());
+        let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let json = std::str::from_utf8(&bytes[20..20 + json_len])
+            .unwrap_or_else(|_| panic!("{} json", path.display()));
+        let mut rest = json;
+        while let Some(index) = rest.find("\"uri\"") {
+            rest = &rest[index + 5..];
+            let Some(start) = rest.find('"') else {
+                break;
+            };
+            rest = &rest[start + 1..];
+            let Some(end) = rest.find('"') else {
+                break;
+            };
+            let uri = &rest[..end];
+            rest = &rest[end + 1..];
+            if uri.contains(':') {
+                continue;
+            }
+            let resolved = path.parent().unwrap().join(uri);
+            assert!(
+                resolved.is_file(),
+                "missing {uri} referenced by {}",
+                path.display()
+            );
+        }
     }
 }

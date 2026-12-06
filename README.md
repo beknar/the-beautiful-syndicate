@@ -8,7 +8,7 @@ This repository is public: https://github.com/beknar/the-beautiful-syndicate
 
 ## Status
 
-The game binary covers phases 1 through 4: the isometric squad, modular destruction, the harbor city, and the campaign loop from world map to aftermath. The window starts on the world map. Enter, or the button on the panel, opens the briefing and then the mission. The mission uses Kenney characters and streets, plays the audio manifest, and draws a minimap. `check-imports` remains the catalog tool. It checks the import tables and does not start the game.
+The game binary covers phases 1 through 4: the isometric squad, modular destruction, the harbor city, and the campaign loop from world map to aftermath. The window starts on the world map. Enter, or the button on the panel, opens the briefing and then the mission. The mission uses Kenney characters and streets, plays the audio manifest, and draws a minimap. The release exe resolves that asset folder from the project tree, so launching it from `target/release` still loads the meshes. `check-imports` remains the catalog tool. It checks the import tables and does not start the game.
 
 ```text
 cargo test
