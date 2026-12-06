@@ -8,7 +8,7 @@ The game is **The Beautiful Syndicate**: an isometric real-time tactics game in 
 
 Phases 1 through 4 are in the game binary `the-beautiful-syndicate`. `check-imports` remains the catalog tool for `assets/data/imports`. Do not fold that checker back into the game binary.
 
-The shipping check is `cargo test` and `cargo build --release`. A windowed `cargo run` is still the check for the camera, the mouse, and anything that needs a GPU.
+The shipping check is `cargo test` and `cargo build --release`. The window opens on the world map. Enter, or the on-screen button, reaches the briefing and then the mission. The mission shows Kenney characters and streets, plays audio, and draws a minimap. A windowed `cargo run` is still the check for the camera, the mouse, and anything that needs a GPU.
 
 ## Stack
 

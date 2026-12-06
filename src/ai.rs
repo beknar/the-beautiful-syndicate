@@ -39,6 +39,7 @@ pub fn integrate_alert(alert: f32, pulse: f32, decay_per_second: f32, dt: f32) -
     (alert + pulse - decay_per_second * dt).max(0.0)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn step_police(
     state: PoliceState,
     alert: f32,
@@ -74,7 +75,7 @@ fn spawn_police(mut commands: Commands, police: Query<(), With<Police>>) {
     commands.spawn((
         Police,
         Hostile,
-        Transform::from_xyz(8.0, 1.0, 8.0),
+        Transform::from_xyz(8.0, 1.1, 8.0),
         PoliceMind {
             state: PoliceState::Patrol,
             search_remaining: 0.0,
@@ -141,7 +142,8 @@ mod tests {
         assert_eq!(still, PoliceState::Patrol);
         let (engage, _) = step_police(PoliceState::Alerted, 0.5, 0.2, 4.0, 12.0, true, 0.0, 0.1);
         assert_eq!(engage, PoliceState::Engage);
-        let (search, remaining) = step_police(PoliceState::Engage, 0.5, 0.2, 4.0, 12.0, false, 0.0, 0.1);
+        let (search, remaining) =
+            step_police(PoliceState::Engage, 0.5, 0.2, 4.0, 12.0, false, 0.0, 0.1);
         assert_eq!(search, PoliceState::Search);
         assert_eq!(remaining, 4.0);
         let (done, left) = step_police(PoliceState::Search, 0.0, 0.2, 4.0, 12.0, false, 0.05, 0.1);
