@@ -1,15 +1,17 @@
 //! City-block view for the `graphics` branch.
 //!
 //! The character is Tripo's `Warrior3.glb` (bind front is +Z: the toe bones point +Z).
-//! Its idle, walk, and run clips leave the root bone at different yaws, so facing
-//! subtracts that yaw. The street is the Modern City vault
+//! Idle, walk, and run leave the root bone on the bind rest, which maps local +Z to
+//! world +Y. Facing is parent yaw only. The street is the Modern City vault
 //! (`ModernCic7d29e63edceV2`), which the heaven JSON does not path out. Those meshes
-//! are centimetres. Textures in that vault did not decode, so the block is the kit
-//! geometry on a flat ground.
+//! are centimetres, with the kit's base-color textures embedded. The surround plane
+//! uses the road texture when that export is present.
 
 use std::time::Duration;
 
+use bevy::asset::AssetEvent;
 use bevy::gltf::GltfAssetLabel;
+use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -25,10 +27,12 @@ const MESH_HEIGHT: f32 = 0.9995;
 const TARGET_HEIGHT: f32 = 1.8;
 const CHARACTER_SCALE: f32 = TARGET_HEIGHT / MESH_HEIGHT;
 
-/// Root-bone yaw of each clip, measured from the glTF. Bind +Z is the front.
-const IDLE_CLIP_YAW: f32 = std::f32::consts::PI;
+/// Extra yaw baked into each clip, measured by where the root rotation sends local +Z.
+/// All three clips keep the bind rest (local +Z → world +Y). A euler "yaw" of that
+/// quaternion is a decomposition artifact, not a turn of the mesh.
+const IDLE_CLIP_YAW: f32 = 0.0;
 const WALK_CLIP_YAW: f32 = 0.0;
-const RUN_CLIP_YAW: f32 = -std::f32::consts::FRAC_PI_2;
+const RUN_CLIP_YAW: f32 = 0.0;
 
 const WALK_SPEED: f32 = 1.6;
 const RUN_SPEED: f32 = 4.6;
@@ -39,6 +43,8 @@ const MAX_ORTHO: f32 = 48.0;
 /// Vault meshes are authored in centimetres.
 const CITY_SCALE: f32 = 0.01;
 const CITY_DIR: &str = "third-party/city-block/Meshes";
+/// Asphalt/concrete from the road kit. Gitignored with the rest of the vault export.
+const GROUND_TEX: &str = "third-party/city-block/Textures/ground.png";
 
 /// Top of the intersection mesh. The vault roads are 15 cm thick.
 const STREET_Y: f32 = 0.15;
@@ -70,6 +76,7 @@ impl Plugin for GraphicsPlugin {
                     sync_camera,
                     drive_animation,
                     refresh_hint,
+                    tile_ground,
                 )
                     .chain(),
             )
@@ -529,13 +536,22 @@ fn spawn_world(
         },
         Transform::from_xyz(18.0, 28.0, 12.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+    let mut ground = StandardMaterial {
+        base_color: Color::srgb(0.16, 0.17, 0.18),
+        perceptual_roughness: 0.95,
+        ..default()
+    };
+    if asset_folder().join(GROUND_TEX).is_file() {
+        let image: Handle<Image> = server.load(GROUND_TEX);
+        commands.insert_resource(GroundTexture(image.clone()));
+        ground.base_color = Color::WHITE;
+        ground.base_color_texture = Some(image);
+        // The plane is 180 m across. Tile the road texture about every 8 m.
+        ground.uv_transform = bevy::math::Affine2::from_scale(Vec2::splat(22.0));
+    }
     commands.spawn((
         Mesh3d(meshes.add(Plane3d::new(Vec3::Y, Vec2::splat(90.0)))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.16, 0.17, 0.18),
-            perceptual_roughness: 1.0,
-            ..default()
-        })),
+        MeshMaterial3d(materials.add(ground)),
         Transform::from_xyz(0.0, -0.02, 0.0),
     ));
 
@@ -561,6 +577,36 @@ fn spawn_world(
             ),
             Visibility::Visible,
         ));
+    }
+}
+
+#[derive(Resource)]
+struct GroundTexture(Handle<Image>);
+
+fn tile_ground(
+    mut images: ResMut<Assets<Image>>,
+    mut events: MessageReader<AssetEvent<Image>>,
+    ground: Option<Res<GroundTexture>>,
+) {
+    let Some(ground) = ground else {
+        return;
+    };
+    for event in events.read() {
+        let id = match event {
+            AssetEvent::Added { id } | AssetEvent::LoadedWithDependencies { id } => *id,
+            _ => continue,
+        };
+        if id != ground.0.id() {
+            continue;
+        }
+        let Some(mut image) = images.get_mut(id) else {
+            continue;
+        };
+        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            address_mode_u: ImageAddressMode::Repeat,
+            address_mode_v: ImageAddressMode::Repeat,
+            ..default()
+        });
     }
 }
 
@@ -817,10 +863,19 @@ mod tests {
     fn heading_keeps_each_clip_front_on_the_travel_direction() {
         let north = Vec3::Z;
         assert!(heading_for(north, WALK_CLIP_YAW).abs() < 1e-4);
-        let run_heading = heading_for(north, RUN_CLIP_YAW);
-        assert!((run_heading - std::f32::consts::FRAC_PI_2).abs() < 1e-4);
-        let idle_heading = heading_for(north, IDLE_CLIP_YAW);
-        assert!((idle_heading + std::f32::consts::PI).abs() < 1e-4);
+        assert!(heading_for(north, RUN_CLIP_YAW).abs() < 1e-4);
+        assert!(heading_for(north, IDLE_CLIP_YAW).abs() < 1e-4);
+        // Screen-left travel is (−X, +Z) under this camera. Its heading is −π/4,
+        // which is the travel yaw, so the run pose stays pointed along travel.
+        let screen_left = Vec3::new(-1.0, 0.0, 1.0);
+        let left_heading = heading_for(screen_left, RUN_CLIP_YAW);
+        assert!((left_heading + std::f32::consts::FRAC_PI_4).abs() < 1e-4);
+        let screen_right = Vec3::new(1.0, 0.0, -1.0);
+        let right_heading = heading_for(screen_right, RUN_CLIP_YAW);
+        assert!(
+            (right_heading - std::f32::consts::FRAC_PI_4 * 3.0).abs() < 1e-4
+                || (right_heading + std::f32::consts::FRAC_PI_4).abs() < 1e-4
+        );
         let east = heading_for(Vec3::X, WALK_CLIP_YAW);
         assert!((east - std::f32::consts::FRAC_PI_2).abs() < 1e-4);
     }
