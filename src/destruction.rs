@@ -18,16 +18,20 @@ impl Plugin for DestructionPlugin {
             ron::from_str(include_str!("../assets/data/perf.ron")).expect("perf.ron");
         let debris_cap = perf.debris_cap;
         let palette: DistrictPalette =
-            ron::from_str(include_str!("../assets/data/palettes/harbor.ron")).expect("harbor palette");
+            ron::from_str(include_str!("../assets/data/palettes/harbor.ron"))
+                .expect("harbor palette");
         app.insert_resource(CollapseEnabled(false))
             .insert_resource(tuning)
             .insert_resource(perf)
             .insert_resource(palette)
             .insert_resource(DebrisBudget::new(debris_cap))
             .add_systems(Startup, load_and_spawn_facility)
-            .add_systems(OnEnter(AppFlow::Mission), (load_and_spawn_facility, enable_collapse))
+            .add_systems(
+                OnEnter(AppFlow::Mission),
+                (load_and_spawn_facility, enable_collapse),
+            )
             .add_systems(FixedUpdate, collapse_supports)
-            .add_systems(Update, hide_upper_storeys);
+            .add_systems(Update, (hide_upper_storeys, hide_destroyed).chain());
     }
 }
 
@@ -483,6 +487,14 @@ fn color_for(material: MaterialKind, palette: Option<&DistrictPalette>) -> Color
     match palette {
         Some(palette) => palette_color(material, palette),
         None => material_color(material),
+    }
+}
+
+fn hide_destroyed(mut pieces: Query<(&Health, &mut Visibility), With<BuildingPiece>>) {
+    for (health, mut visibility) in &mut pieces {
+        if health.current <= 0.0 {
+            *visibility = Visibility::Hidden;
+        }
     }
 }
 

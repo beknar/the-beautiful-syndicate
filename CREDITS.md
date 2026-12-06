@@ -11,4 +11,4 @@ These clips are listed in `assets/data/audio_manifest.ron`. Their bytes stay in 
 | UI click | Stormwave Audio | Sci-Fi Sound Effects Bundle |
 | Music loop | GameDev Market | Sci Fi Fantasy Music |
 
-Kenney kits already in `assets/kenney` are CC0. See `docs/imports/` for the import record.
+Kenney kits already in `assets/kenney` are CC0, including the Mini Characters used for the squad, the civilian, and the police, and the City Kit roads and commercial buildings on the harbor street. Interface, laser, and music stand-ins in `assets/kenney/audio` play when a credited clip is absent. See `docs/imports/` for the import record.

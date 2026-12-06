@@ -155,10 +155,10 @@ pub fn save_campaign_string(state: &CampaignState) -> String {
 }
 
 pub fn write_campaign_file(state: &CampaignState, path: &std::path::Path) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
     }
     std::fs::write(path, save_campaign_string(state))
 }

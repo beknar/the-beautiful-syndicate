@@ -13,6 +13,7 @@ pub mod city;
 pub mod combat;
 pub mod components;
 pub mod destruction;
+pub mod dressing;
 pub mod drugs;
 pub mod events;
 pub mod flow;
@@ -43,6 +44,7 @@ pub fn add_game_plugins(app: &mut App) {
         audio::AudioPlugin,
         presentation::PresentationPlugin,
         ui::UiPlugin,
+        dressing::DressingPlugin,
     ));
 }
 

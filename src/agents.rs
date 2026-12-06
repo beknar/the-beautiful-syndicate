@@ -7,7 +7,7 @@ use crate::camera::IsometricCamera;
 use crate::components::{
     AimOrder, DrugLevels, Firing, FollowLeader, Health, MoveOrder, Selection, SquadMember, Stance,
 };
-use crate::drugs::{apply_drug_hotkey, DrugCurves, DrugHotkey};
+use crate::drugs::{DrugCurves, DrugHotkey, apply_drug_hotkey};
 use crate::flow::AppFlow;
 
 const MOVE_SPEED: f32 = 4.0;
@@ -575,7 +575,10 @@ mod tests {
             stance_from_hotkey(StanceHotkey::Aggressive),
             Stance::Aggressive
         );
-        assert_eq!(stance_from_hotkey(StanceHotkey::Defensive), Stance::Defensive);
+        assert_eq!(
+            stance_from_hotkey(StanceHotkey::Defensive),
+            Stance::Defensive
+        );
         assert_eq!(stance_from_hotkey(StanceHotkey::Follow), Stance::Follow);
         assert_eq!(stance_from_hotkey(StanceHotkey::Hold), Stance::Hold);
     }

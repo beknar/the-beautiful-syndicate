@@ -7,7 +7,7 @@ use bevy_rapier3d::prelude::{Collider, KinematicCharacterController, RigidBody};
 
 use crate::campaign::Roster;
 use crate::components::{
-    DrugLevels, HasPersuadertron, Health, SquadMember, Stance, Storey,
+    Civilian, DrugLevels, HasPersuadertron, Health, Selection, SquadMember, Stance, Storey,
 };
 use crate::ron_asset::parse_ron;
 
@@ -148,20 +148,31 @@ pub struct MissionOutcome(pub Outcome);
 
 fn spawn_roster_squad(
     mut commands: Commands,
-    squad: Query<(), With<SquadMember>>,
+    squad: Query<(), (With<SquadMember>, Without<Civilian>)>,
     ground: Query<(), With<MissionGround>>,
     roster: Option<Res<Roster>>,
+    mut meshes: Option<ResMut<Assets<Mesh>>>,
+    mut materials: Option<ResMut<Assets<StandardMaterial>>>,
 ) {
     let Some(roster) = roster else {
         return;
     };
     if ground.is_empty() {
-        commands.spawn((
+        let mut entity = commands.spawn((
             MissionGround,
             Transform::from_xyz(0.0, -0.5, 0.0),
             RigidBody::Fixed,
             Collider::cuboid(20.0, 0.5, 20.0),
         ));
+        if let (Some(meshes), Some(materials)) = (meshes.as_deref_mut(), materials.as_deref_mut()) {
+            let mesh = meshes.add(Mesh::from(Cuboid::new(40.0, 1.0, 40.0)));
+            let material = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.11, 0.12, 0.13),
+                perceptual_roughness: 0.9,
+                ..default()
+            });
+            entity.insert((Mesh3d(mesh), MeshMaterial3d(material)));
+        }
     }
     if !squad.is_empty() {
         return;
@@ -194,6 +205,7 @@ fn spawn_roster_squad(
                 intelligence: agent.intelligence,
             },
             Storey(0),
+            Selection,
         ));
         if agent.cybernetic == "persuadertron" {
             entity.insert(HasPersuadertron);

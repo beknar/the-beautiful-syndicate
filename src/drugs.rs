@@ -32,11 +32,7 @@ pub enum DrugHotkey {
     Intelligence,
 }
 
-pub fn apply_drug_hotkey(
-    levels: &mut crate::components::DrugLevels,
-    key: DrugHotkey,
-    step: f32,
-) {
+pub fn apply_drug_hotkey(levels: &mut crate::components::DrugLevels, key: DrugHotkey, step: f32) {
     match key {
         DrugHotkey::Adrenaline => levels.adrenaline = inject(levels.adrenaline, step),
         DrugHotkey::Perception => levels.perception = inject(levels.perception, step),

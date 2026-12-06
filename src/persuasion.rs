@@ -76,7 +76,10 @@ fn arm_persuader(keys: Option<Res<ButtonInput<KeyCode>>>, mut armed: ResMut<Pers
 fn persuade_instead_of_firing(
     mut commands: Commands,
     roll: Res<PersuadeRoll>,
-    agents: Query<(Entity, &Transform, &crate::components::DrugLevels), With<crate::components::Selection>>,
+    agents: Query<
+        (Entity, &Transform, &crate::components::DrugLevels),
+        With<crate::components::Selection>,
+    >,
     targets: Query<(Entity, &Transform, &PersuadeTarget)>,
     mut armed: ResMut<PersuaderArmed>,
 ) {
@@ -99,7 +102,9 @@ fn persuade_instead_of_firing(
     let result = persuade(drugs.intelligence, class.resistance, roll.0, class.class);
     match result {
         PersuadeResult::PermanentAsset => {
-            commands.entity(target).insert(crate::components::PermanentAsset);
+            commands
+                .entity(target)
+                .insert(crate::components::PermanentAsset);
         }
         PersuadeResult::TemporaryFollower => {
             commands

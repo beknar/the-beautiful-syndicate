@@ -71,6 +71,12 @@ fn spawn_camera(mut commands: Commands, rig: Res<IsometricRig>) {
     commands.spawn((
         IsometricCamera,
         Camera3d::default(),
+        IsDefaultUiCamera,
+        AmbientLight {
+            color: Color::srgb(0.75, 0.84, 0.9),
+            brightness: 280.0,
+            ..default()
+        },
         rig_projection(&rig),
         rig_transform(&rig),
     ));

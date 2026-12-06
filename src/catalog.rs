@@ -58,7 +58,11 @@ pub fn run() -> ExitCode {
                 if is_header(line) {
                     continue;
                 }
-                eprintln!("{}:{}: expected 5 tab-separated fields", path.display(), line_no + 1);
+                eprintln!(
+                    "{}:{}: expected 5 tab-separated fields",
+                    path.display(),
+                    line_no + 1
+                );
                 bad_rows += 1;
                 continue;
             };
@@ -155,8 +159,8 @@ mod tests {
 
     #[test]
     fn parses_committed_and_local_rows() {
-        let committed = parse_row("streets\tassets/kenney/road.glb\tI:\\src\\road.glb\tCC0\tyes")
-            .expect("row");
+        let committed =
+            parse_row("streets\tassets/kenney/road.glb\tI:\\src\\road.glb\tCC0\tyes").expect("row");
         assert!(committed.committed);
         assert_eq!(committed.dest, "assets/kenney/road.glb");
 

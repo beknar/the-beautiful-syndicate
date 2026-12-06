@@ -5,9 +5,7 @@ use bevy::prelude::*;
 use bevy_rapier3d::prelude::*;
 use serde::Deserialize;
 
-use crate::components::{
-    Civilian, CommandeerOrder, Door, Health, Seat, SquadMember, Vehicle,
-};
+use crate::components::{Civilian, CommandeerOrder, Door, Health, Seat, SquadMember, Vehicle};
 use crate::events::WalkDirty;
 use crate::flow::AppFlow;
 use crate::navigation::{Grid, Surface};
@@ -20,7 +18,8 @@ impl Plugin for CityPlugin {
         let config: CityConfig =
             parse_ron(include_str!("../assets/data/city.ron")).expect("city.ron");
         let schedule: HarborSchedule =
-            parse_ron(include_str!("../assets/data/schedules/harbor.ron")).expect("harbor schedule");
+            parse_ron(include_str!("../assets/data/schedules/harbor.ron"))
+                .expect("harbor schedule");
         let lane: HarborLane =
             parse_ron(include_str!("../assets/data/lanes/harbor.ron")).expect("harbor lane");
         app.insert_resource(config)
@@ -214,11 +213,7 @@ fn spawn_city_actors(
                 },
             ))
             .id();
-        commands.spawn((
-            Seat,
-            Transform::from_xyz(0.0, 0.6, 0.0),
-            ChildOf(vehicle),
-        ));
+        commands.spawn((Seat, Transform::from_xyz(0.0, 0.6, 0.0), ChildOf(vehicle)));
     }
     if doors.is_empty() {
         let cell = IVec2::new(3, 1);
@@ -234,7 +229,14 @@ fn step_civilians(
     time: Res<Time<Fixed>>,
     grid: Res<Grid>,
     schedule: Res<HarborSchedule>,
-    mut civilians: Query<(&Transform, &mut KinematicCharacterController, &mut CivilianRoute), With<Civilian>>,
+    mut civilians: Query<
+        (
+            &Transform,
+            &mut KinematicCharacterController,
+            &mut CivilianRoute,
+        ),
+        With<Civilian>,
+    >,
 ) {
     let Some(goal) = schedule.waypoint(0) else {
         return;
@@ -257,8 +259,16 @@ fn step_civilians(
         let mut delta = target - transform.translation;
         delta.y = -2.0 * dt;
         let flat = Vec2::new(delta.x, delta.z);
-        let scale = if flat.length() > 1.0 { 1.0 / flat.length() } else { 1.0 };
-        controller.translation = Some(Vec3::new(delta.x * scale * dt * 2.0, delta.y, delta.z * scale * dt * 2.0));
+        let scale = if flat.length() > 1.0 {
+            1.0 / flat.length()
+        } else {
+            1.0
+        };
+        controller.translation = Some(Vec3::new(
+            delta.x * scale * dt * 2.0,
+            delta.y,
+            delta.z * scale * dt * 2.0,
+        ));
     }
 }
 
@@ -293,10 +303,7 @@ fn apply_commandeer(
         if let Ok(mut seek) = seeks.get_mut(order.vehicle) {
             commandeer_flags(&mut seek);
         }
-        if let Some((seat, _)) = seats
-            .iter()
-            .find(|(_, parent)| parent.0 == order.vehicle)
-        {
+        if let Some((seat, _)) = seats.iter().find(|(_, parent)| parent.0 == order.vehicle) {
             commands.entity(agent).insert(ChildOf(seat));
         }
         commands.entity(agent).remove::<CommandeerOrder>();

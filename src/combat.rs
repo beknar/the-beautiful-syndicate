@@ -12,7 +12,10 @@ pub struct CombatPlugin;
 
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(FixedUpdate, (acquire_targets, fire_hitscan).chain());
+        app.add_systems(
+            FixedUpdate,
+            (acquire_targets, fire_hitscan, apply_hit_damage).chain(),
+        );
     }
 }
 
@@ -89,6 +92,14 @@ fn fire_hitscan(
                 target: hit,
                 amount: HITSCAN_DAMAGE,
             });
+        }
+    }
+}
+
+fn apply_hit_damage(mut hits: MessageReader<Damage>, mut health: Query<&mut Health>) {
+    for hit in hits.read() {
+        if let Ok(mut health) = health.get_mut(hit.target) {
+            health.current = (health.current - hit.amount).max(0.0);
         }
     }
 }
