@@ -18,7 +18,7 @@ name = "check-imports"
 path = "src/bin/check_imports.rs"
 
 [dependencies]
-bevy = "0.20"
+bevy = { version = "0.20", features = ["jpeg"] }
 # dim3 only. The default set pulls the debug renderer, which needs gizmo resources the headless tests do not install.
 bevy_rapier3d = { version = "0.37", default-features = false, features = ["dim3"] }
 ron = "0.12"
