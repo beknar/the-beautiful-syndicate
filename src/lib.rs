@@ -1,9 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use bevy::asset::AssetPlugin;
+use bevy::asset::io::AssetSourceBuilder;
+use bevy::asset::io::file::FileAssetReader;
 use bevy::prelude::*;
 use bevy::window::WindowPlugin;
-use bevy_rapier3d::prelude::*;
 
 pub mod agents;
 pub mod ai;
@@ -20,6 +21,7 @@ pub mod dressing;
 pub mod drugs;
 pub mod events;
 pub mod flow;
+pub mod graphics;
 pub mod missions;
 pub mod navigation;
 pub mod persuasion;
@@ -53,6 +55,16 @@ pub fn add_game_plugins(app: &mut App) {
 
 pub fn run() {
     let mut app = App::new();
+    // Warrior3 stays outside the repo. The source is registered before AssetPlugin
+    // so `warrior://Warrior3.glb` is an approved folder, not an open disk path.
+    app.register_asset_source(
+        "warrior",
+        AssetSourceBuilder::new(|| {
+            Box::new(FileAssetReader::new(
+                r"E:\code\tbc-rust\claude-ue5\ai models",
+            ))
+        }),
+    );
     // An absolute folder, so double-clicking target/release/the-beautiful-syndicate.exe
     // still loads Kenney meshes. Bevy otherwise uses the exe directory, which has no assets/.
     app.add_plugins(
@@ -69,9 +81,8 @@ pub fn run() {
                 ..default()
             }),
     )
-    .insert_resource(ClearColor(Color::srgb(0.02, 0.03, 0.05)))
-    .add_plugins(RapierPhysicsPlugin::<NoUserData>::default());
-    add_game_plugins(&mut app);
+    .insert_resource(ClearColor(Color::srgb(0.45, 0.62, 0.78)))
+    .add_plugins(graphics::GraphicsPlugin);
     app.run();
 }
 
@@ -117,6 +128,7 @@ pub fn find_assets_ascending(start: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy_rapier3d::prelude::*;
 
     #[test]
     fn headless_app_updates_once() {
