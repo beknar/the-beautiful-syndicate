@@ -143,6 +143,9 @@ impl Plugin for MissionsPlugin {
 #[derive(Component)]
 struct MissionGround;
 
+/// Squad line on the gray ground, just this side of the facility slab (slab ends at z = 3).
+pub const SQUAD_SPAWN_Z: f32 = 4.5;
+
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MissionOutcome(pub Outcome);
 
@@ -190,7 +193,7 @@ fn spawn_roster_squad(
                 id: agent.id.clone(),
             },
             Name::new(agent.name.clone()),
-            Transform::from_xyz(x, 1.1, 0.0),
+            Transform::from_xyz(x, 1.1, SQUAD_SPAWN_Z),
             RigidBody::KinematicPositionBased,
             Collider::capsule_y(0.8, 0.3),
             KinematicCharacterController::default(),

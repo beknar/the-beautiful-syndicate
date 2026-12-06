@@ -67,6 +67,17 @@ pub fn rig_projection(rig: &IsometricRig) -> Projection {
     })
 }
 
+/// `point` is inside the orthographic view. `aspect` is window width / height.
+///
+/// The axes come from [`rig_transform`], the same camera the game draws with.
+pub fn frame_contains(rig: &IsometricRig, point: Vec3, aspect: f32) -> bool {
+    let camera = rig_transform(rig);
+    let delta = point - rig.focus;
+    let half_height = rig.ortho_scale * 0.5;
+    let half_width = half_height * aspect;
+    camera.right().dot(delta).abs() <= half_width && camera.up().dot(delta).abs() <= half_height
+}
+
 fn spawn_camera(mut commands: Commands, rig: Res<IsometricRig>) {
     commands.spawn((
         IsometricCamera,
