@@ -150,6 +150,8 @@ struct Walker {
     lock: Option<Entity>,
     /// Seconds left on the current shot. Movement yields to the fire pose.
     fire_left: f32,
+    /// Increments on each accepted shot so the one-shot clip replays.
+    shot: u32,
 }
 
 #[derive(Component)]
@@ -209,6 +211,10 @@ enum Pose {
 
 #[derive(Component)]
 struct ShownPose(Option<Pose>);
+
+/// Shot id last started on this avatar. A new id replays the same fire pose.
+#[derive(Component)]
+struct ShownShot(u32);
 
 #[derive(Clone, Copy, Debug)]
 struct KeyWish {
@@ -1094,6 +1100,11 @@ fn push_volumes(mut pos: Vec2, volumes: &[Volume]) -> Vec2 {
 }
 
 fn ray_hits_volume(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> bool {
+    segment_entry(origin, dir, min, max).is_some()
+}
+
+/// Entry distance along `dir` when the ray meets the box. `dir` is a unit vector.
+fn segment_entry(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<f32> {
     let mut t_min: f32 = 0.0;
     let mut t_max: f32 = 80.0;
     for axis in 0..3 {
@@ -1101,7 +1112,7 @@ fn ray_hits_volume(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> bool {
         let dir_axis = dir[axis];
         if dir_axis.abs() < 1e-8 {
             if origin_axis < min[axis] || origin_axis > max[axis] {
-                return false;
+                return None;
             }
             continue;
         }
@@ -1116,10 +1127,41 @@ fn ray_hits_volume(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> bool {
         t_min = t_min.max(near);
         t_max = t_max.min(far);
         if t_min > t_max {
-            return false;
+            return None;
         }
     }
-    t_min > 0.02 && t_min <= t_max
+    (t_min > 0.02 && t_min <= t_max).then_some(t_min)
+}
+
+/// Stops a shot on the first still-visible wall, roof, or closed door.
+fn shot_stop(from: Vec3, to: Vec3, feet: Vec3, rig: &IsometricRig, doors_open: &[bool; 4]) -> Vec3 {
+    let delta = to - from;
+    let reach = delta.length();
+    if reach < 1e-4 {
+        return to;
+    }
+    let dir = delta / reach;
+    let planar = camera_planar_offset(rig);
+    let feet_xz = Vec2::new(feet.x, feet.z);
+    let mut open = [false; 4];
+    for shell in building_shells() {
+        if shell_contains(shell.min, shell_max(&shell), feet_xz) {
+            open[shell.index as usize] = true;
+        }
+    }
+    let mut best = reach;
+    for volume in solid_volumes(doors_open) {
+        let inside = open.get(volume.shell as usize).copied().unwrap_or(false);
+        if !part_visible(volume.part, inside, planar) {
+            continue;
+        }
+        if let Some(hit) = segment_entry(from, dir, volume.min, volume.max)
+            && hit < best
+        {
+            best = hit;
+        }
+    }
+    from + dir * best
 }
 
 /// True when a visible wall, roof, or closed door sits on the orthographic ray from the chest toward the camera.
@@ -1172,6 +1214,7 @@ fn spawn_world(
                 weapon: Weapon::Pistol,
                 lock: None,
                 fire_left: 0.0,
+                shot: 0,
             },
             Transform::from_translation(SPAWN).with_scale(Vec3::splat(CHARACTER_SCALE)),
             Visibility::Visible,
@@ -1463,10 +1506,11 @@ fn interior_props() -> Vec<Prop> {
             yaw: heading_for(-Vec3::Z, 0.0),
             scale: CITY_SCALE,
         },
+        // The desk is 3 m along Z and 0.7 m along X. Sit on its east side, facing it.
         Prop {
             file: "SM_Chair.glb",
-            center: Vec2::new(-20.5, -18.4),
-            yaw: heading_for(Vec3::Z, 0.0),
+            center: Vec2::new(-19.8, -20.5),
+            yaw: heading_for(-Vec3::X, 0.0),
             scale: CITY_SCALE,
         },
         Prop {
@@ -1746,6 +1790,7 @@ fn arm_avatar(
                     rifle: rifle_at.map(|index| nodes[index]),
                 },
                 ShownPose(None),
+                ShownShot(0),
             ));
         }
     }
@@ -1871,10 +1916,17 @@ fn walk_input(
             .map(|clip| clip.duration())
             .unwrap_or(0.6)
             .clamp(0.25, 2.5);
+        walker.shot = walker.shot.wrapping_add(1);
         walker.fire_left = duration;
         if let Some(point) = locked_point {
             let from = transform.translation + Vec3::Y * 1.35;
-            let to = Vec3::new(point.x, STREET_Y + 1.25, point.z);
+            let to = shot_stop(
+                from,
+                Vec3::new(point.x, STREET_Y + 1.25, point.z),
+                transform.translation,
+                &rig,
+                &doors.open,
+            );
             spawn_tracer(&mut commands, &mut meshes, &mut materials, from, to);
         }
     } else if mouse.just_pressed(MouseButton::Left)
@@ -1965,6 +2017,7 @@ fn drive_animation(
     mut anims: Query<(
         &ClipNodes,
         &mut ShownPose,
+        &mut ShownShot,
         &mut AnimationTransitions,
         &mut AnimationPlayer,
     )>,
@@ -1972,12 +2025,13 @@ fn drive_animation(
     let Ok(walker) = walker.single() else {
         return;
     };
-    for (nodes, mut shown, mut transitions, mut player) in &mut anims {
+    for (nodes, mut shown, mut shown_shot, mut transitions, mut player) in &mut anims {
         let pose = fire_pose(walker, nodes);
-        if shown.0 == Some(pose) {
+        if !fire_pose_changed(shown.0, shown_shot.0, pose, walker.shot) {
             continue;
         }
         shown.0 = Some(pose);
+        shown_shot.0 = walker.shot;
         let node = match pose {
             Pose::Gait(Gait::Idle) => nodes.idle,
             Pose::Gait(Gait::Walk) => nodes.walk,
@@ -2001,6 +2055,14 @@ fn fire_pose(walker: &Walker, nodes: &ClipNodes) -> Pose {
         }
     }
     Pose::Gait(walker.gait)
+}
+
+/// A repeated click keeps the same pose enum. The shot id is what restarts the clip.
+fn fire_pose_changed(shown: Option<Pose>, shown_shot: u32, pose: Pose, shot: u32) -> bool {
+    if shown != Some(pose) {
+        return true;
+    }
+    shown_shot != shot && matches!(pose, Pose::Pistol | Pose::Rifle)
 }
 
 #[derive(Component)]
@@ -2035,17 +2097,33 @@ fn is_right_hand(name: &str) -> bool {
     name == "hand_r" || name == "righthand" || name == "right_hand"
 }
 
-/// Barrel of each exported gun points along local −Z. The grip sits on the origin.
+/// Grip on `hand_r`. Fingers point along that bone's local +Y.
+///
+/// Exported scene bounds: the pistol muzzle is mesh +X and the rifle muzzle is
+/// mesh −X. `pistol_shot` finishes with the forearm on parent +Z and that aim
+/// on hand local +Z. `rifle_shot` has a straight frame where the aim is hand
+/// local +Y. Slide-up is mesh +Y; the twist keeps it off the palm.
 /// The child scale cancels the walker's person scale so the mesh stays in metres.
 fn gun_grip(weapon: Weapon) -> Transform {
     let scale = 1.0 / CHARACTER_SCALE;
-    let translation = match weapon {
-        Weapon::Pistol => Vec3::new(0.0, 0.08, 0.02),
-        Weapon::Rifle => Vec3::new(0.04, 0.06, 0.1),
+    let (translation, rotation) = match weapon {
+        Weapon::Pistol => (
+            Vec3::new(0.0, 0.08, 0.02),
+            Quat::from_axis_angle(Vec3::Z, std::f32::consts::PI)
+                * Quat::from_rotation_arc(Vec3::X, Vec3::Z),
+        ),
+        Weapon::Rifle => (
+            Vec3::new(0.04, 0.06, 0.1),
+            Quat::from_mat3(&Mat3::from_cols(
+                Vec3::new(0.0, -1.0, 0.0),
+                Vec3::new(-1.0, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, -1.0),
+            )),
+        ),
     };
     Transform {
         translation,
-        rotation: Quat::IDENTITY,
+        rotation,
         scale: Vec3::splat(scale),
     }
 }
@@ -2267,8 +2345,7 @@ fn turn_camera(keys: Res<ButtonInput<KeyCode>>, mut rig: ResMut<IsometricRig>) {
     rig.yaw_degrees = yaw;
 }
 
-/// Keeps `StandardMaterial`'s skinned vertex shader, which is the one that draws
-/// this mesh. A custom fragment shader on the same mesh produced no pixels.
+/// Depth-always extension on the one skinned mesh.
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 struct XrayExtension {}
 
@@ -2362,10 +2439,7 @@ fn attach_xray(
     children: Query<&Children>,
     meshes: Query<&MeshMaterial3d<StandardMaterial>, (With<SkinnedMesh>, Without<BodyMaterial>)>,
 ) {
-    // One skinned mesh only. A second copy never reached the screen, and it
-    // covered the textured body. The outline reuses this mesh while occluded.
-    // A direct material query is required: reading the same component through
-    // EntityRef missed it, so the mesh stayed frustum-culled with no warmup.
+    // One skinned mesh. Query `MeshMaterial3d` directly.
     for avatar in &avatars {
         for entity in children.iter_descendants(avatar) {
             let Ok(material) = meshes.get(entity) else {
@@ -2484,8 +2558,7 @@ fn show_xray(
     }
 }
 
-/// A fresh material handle forces the skinned mesh uniform to rebuild.
-/// Reinserting the glTF handle left the body invisible.
+/// A fresh material handle so the skinned uniform rebuilds.
 fn restore_textured(
     entity: &mut EntityCommands,
     materials: &mut Assets<StandardMaterial>,
@@ -2821,5 +2894,82 @@ mod tests {
             Some(0)
         );
         assert!(nearest_target(Vec2::new(80.0, 80.0), &spots, LOCK_RANGE).is_none());
+    }
+
+    #[test]
+    fn the_motel_chair_faces_the_desk() {
+        let props = interior_props();
+        let desk = props
+            .iter()
+            .find(|prop| prop.file == "SM_Desk01.glb")
+            .unwrap();
+        let chair = props
+            .iter()
+            .find(|prop| prop.file == "SM_Chair.glb")
+            .unwrap();
+        let toward = Vec3::new(
+            desk.center.x - chair.center.x,
+            0.0,
+            desk.center.y - chair.center.y,
+        );
+        let facing = Quat::from_rotation_y(chair.yaw) * Vec3::Z;
+        assert!(facing.dot(toward.normalize()) > 0.9);
+    }
+
+    #[test]
+    fn gun_muzzles_follow_the_firing_hand() {
+        let pistol = gun_grip(Weapon::Pistol).rotation;
+        assert!(pistol.mul_vec3(Vec3::X).dot(Vec3::Z) > 0.99);
+        assert!(pistol.mul_vec3(Vec3::Y).dot(-Vec3::Y) > 0.99);
+        let rifle = gun_grip(Weapon::Rifle).rotation;
+        assert!(rifle.mul_vec3(-Vec3::X).dot(Vec3::Y) > 0.99);
+        assert!(rifle.mul_vec3(Vec3::Y).dot(-Vec3::X) > 0.99);
+    }
+
+    #[test]
+    fn a_second_shot_replays_the_same_fire_pose() {
+        assert!(fire_pose_changed(None, 0, Pose::Pistol, 1));
+        assert!(!fire_pose_changed(Some(Pose::Pistol), 1, Pose::Pistol, 1));
+        assert!(fire_pose_changed(Some(Pose::Pistol), 1, Pose::Pistol, 2));
+        assert!(fire_pose_changed(
+            Some(Pose::Pistol),
+            2,
+            Pose::Gait(Gait::Idle),
+            2
+        ));
+        assert!(!fire_pose_changed(
+            Some(Pose::Gait(Gait::Idle)),
+            1,
+            Pose::Gait(Gait::Idle),
+            2
+        ));
+    }
+
+    #[test]
+    fn a_shot_stops_on_a_visible_wall_and_a_closed_door() {
+        let rig = block_rig();
+        let shut = [false; 4];
+        let from = Vec3::new(24.0, 1.35, 8.0);
+        let into_wall = shot_stop(from, Vec3::new(24.0, 1.25, 24.0), from, &rig, &shut);
+        assert!(into_wall.z < 16.2);
+        assert!(into_wall.z > 12.0);
+        let open = [true; 4];
+        let through_door = shot_stop(
+            Vec3::new(24.0, 1.35, 10.0),
+            Vec3::new(24.0, 1.25, 24.0),
+            Vec3::new(24.0, STREET_Y, 10.0),
+            &rig,
+            &open,
+        );
+        assert!(through_door.z > 20.0);
+        let inside = Vec3::new(24.0, STREET_Y, 24.0);
+        let out_the_open_side = shot_stop(
+            inside + Vec3::Y * 1.2,
+            Vec3::new(24.0, 1.25, 40.0),
+            inside,
+            &rig,
+            &shut,
+        );
+        assert!(out_the_open_side.z > 36.0);
     }
 }
