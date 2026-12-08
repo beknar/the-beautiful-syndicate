@@ -200,7 +200,7 @@ fn is_right_hand(name: &str) -> bool {
 const PISTOL_SIZE: f32 = 1.5;
 
 /// Grip on `hand_r`, matching the clips `tools/fire-clips` builds (it prints
-/// the pistol grip). Both clips hold the trigger hand with its fingers (hand
+/// the rifle grip). Both clips hold the trigger hand with its fingers (hand
 /// +Y) along the aim, the thumb side (hand −X) up, and the back of the hand
 /// (hand +Z) out to her right.
 ///
