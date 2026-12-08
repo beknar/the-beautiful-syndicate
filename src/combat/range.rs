@@ -13,6 +13,9 @@ use crate::city::block::{STREET_Y, part_visible, segment_entry, shells_holding, 
 
 /// Retargeted fire clips plus the pistol and rifle meshes.
 pub(crate) const COMBAT_DIR: &str = "third-party/combat";
+/// An original magazine made for the rifle (`tools/fire-clips/build_magazine.js`); the pack
+/// ships none. It is modelled in the rifle's own frame, so it needs no transform.
+const RIFLE_MAGAZINE: &str = "models/rifle_magazine.glb";
 pub(crate) const LOCK_RANGE: f32 = 22.0;
 pub(crate) const SHOOT_RANGE: f32 = 28.0;
 
@@ -192,38 +195,52 @@ fn is_right_hand(name: &str) -> bool {
     name == "hand_r" || name == "righthand" || name == "right_hand"
 }
 
-/// Grip on `hand_r`. Fingers point along that bone's local +Y.
+/// The pistol mesh drawn larger than its export: the Warrior's hands are about
+/// 1.4 times life size, and at 1:1 the pistol vanished inside her fist.
+const PISTOL_SIZE: f32 = 1.5;
+
+/// Grip on `hand_r`, matching the clips `tools/fire-clips` builds (it prints
+/// the pistol grip). Both clips hold the trigger hand with its fingers (hand
+/// +Y) along the aim, the thumb side (hand −X) up, and the back of the hand
+/// (hand +Z) out to her right.
 ///
-/// The pistol is the textured FPS Pistol (Single) mesh. Its muzzle is mesh +Z
-/// and its slide is mesh +Y. The retargeted `pistol_shot` points hand +Y along
-/// the aim and hand +Z up, so the muzzle follows the forearm and the slide
-/// stays on top. The rifle muzzle is still mesh −X, and `rifle_shot` aims
-/// along hand local +Y. The child scale cancels the walker's person scale so
-/// the mesh stays in metres.
+/// The pistol muzzle is mesh +Z and its slide mesh +Y. Its bore runs 12°
+/// above the knuckles (the grip angle), the web of the hand on the backstrap
+/// and the gun's left flank against the palm. The rifle muzzle is mesh −X and
+/// its top mesh +Y. Its grip is placed by the index knuckle beside the top
+/// front of the pistol grip, so the index pad reaches the trigger; the hand is
+/// rolled until its slanted knuckle line runs down the grip. The rifle values
+/// are printed by `tools/fire-clips/build_fire_clips.js`. The child scale
+/// cancels the walker's person scale so the mesh stays in metres.
 fn gun_grip(weapon: Weapon) -> Transform {
-    let scale = 1.0 / CHARACTER_SCALE;
-    let (translation, rotation) = match weapon {
-        Weapon::Pistol => (
-            Vec3::new(0.0, 0.05, -0.02),
-            Quat::from_mat3(&Mat3::from_cols(
-                Vec3::new(-1.0, 0.0, 0.0),
-                Vec3::new(0.0, 0.0, 1.0),
-                Vec3::new(0.0, 1.0, 0.0),
-            )),
-        ),
+    let (translation, rotation, size) = match weapon {
+        Weapon::Pistol => {
+            let (s, c) = 12f32.to_radians().sin_cos();
+            (
+                Vec3::new(-0.025, 0.065, -0.022),
+                Quat::from_mat3(&Mat3::from_cols(
+                    Vec3::new(0.0, 0.0, -1.0),
+                    Vec3::new(-c, -s, 0.0),
+                    Vec3::new(-s, c, 0.0),
+                )),
+                PISTOL_SIZE,
+            )
+        }
         Weapon::Rifle => (
-            Vec3::new(0.04, 0.06, 0.1),
+            Vec3::new(0.0099, 0.0623, -0.0094),
             Quat::from_mat3(&Mat3::from_cols(
-                Vec3::new(0.0, -1.0, 0.0),
-                Vec3::new(-1.0, 0.0, 0.0),
-                Vec3::new(0.0, 0.0, -1.0),
-            )),
+                Vec3::new(0.0328, -0.9994, 0.0118),
+                Vec3::new(-0.9406, -0.0349, -0.3377),
+                Vec3::new(0.3379, 0.0, -0.9412),
+            ))
+            .normalize(),
+            1.0,
         ),
     };
     Transform {
         translation,
         rotation,
-        scale: Vec3::splat(scale),
+        scale: Vec3::splat(size / CHARACTER_SCALE),
     }
 }
 
@@ -269,16 +286,26 @@ pub(crate) fn attach_guns(
         }
         if rifle_ready {
             commands.entity(hand).with_children(|parent| {
-                parent.spawn((
-                    GunModel {
-                        weapon: Weapon::Rifle,
-                    },
-                    WorldAssetRoot(server.load(
-                        GltfAssetLabel::Scene(0).from_asset(format!("{COMBAT_DIR}/rifle.glb")),
-                    )),
-                    gun_grip(Weapon::Rifle),
-                    Visibility::Hidden,
-                ));
+                parent
+                    .spawn((
+                        GunModel {
+                            weapon: Weapon::Rifle,
+                        },
+                        WorldAssetRoot(server.load(
+                            GltfAssetLabel::Scene(0).from_asset(format!("{COMBAT_DIR}/rifle.glb")),
+                        )),
+                        gun_grip(Weapon::Rifle),
+                        Visibility::Hidden,
+                    ))
+                    .with_children(|rifle| {
+                        rifle.spawn((
+                            WorldAssetRoot(
+                                server.load(GltfAssetLabel::Scene(0).from_asset(RIFLE_MAGAZINE)),
+                            ),
+                            Transform::default(),
+                            Visibility::Inherited,
+                        ));
+                    });
             });
         }
         commands.entity(avatar).insert(GunsAttached);
@@ -321,12 +348,27 @@ mod tests {
 
     #[test]
     fn gun_muzzles_follow_the_firing_hand() {
+        // The pistol bore rides 12° above the knuckle line, its slide over the thumb side.
         let pistol = gun_grip(Weapon::Pistol).rotation;
-        assert!(pistol.mul_vec3(Vec3::Z).dot(Vec3::Y) > 0.99);
-        assert!(pistol.mul_vec3(Vec3::Y).dot(Vec3::Z) > 0.99);
+        let bore = pistol.mul_vec3(Vec3::Z);
+        assert!((bore.angle_between(Vec3::Y).to_degrees() - 12.0).abs() < 0.1);
+        assert!(bore.x < 0.0);
+        assert!(pistol.mul_vec3(Vec3::Y).dot(-Vec3::X) > 0.97);
+        // The rifle stands upright: its top (mesh +Y) on the thumb side, hand −X, and its
+        // bore along the fingers, toward the thumb side.
         let rifle = gun_grip(Weapon::Rifle).rotation;
-        assert!(rifle.mul_vec3(-Vec3::X).dot(Vec3::Y) > 0.99);
-        assert!(rifle.mul_vec3(Vec3::Y).dot(-Vec3::X) > 0.99);
+        let bore = rifle.mul_vec3(-Vec3::X);
+        assert!(bore.angle_between(Vec3::Y).to_degrees() < 5.0);
+        assert!(bore.x < 0.0);
+        assert!(rifle.mul_vec3(Vec3::Y).dot(-Vec3::X) > 0.9);
+        assert!(rifle.mul_vec3(Vec3::Z).dot(-Vec3::Z) > 0.9);
+    }
+
+    #[test]
+    fn the_rifle_magazine_is_committed() {
+        // The rifle itself is a local third-party export, but its magazine is original and
+        // ships with the repository.
+        assert!(asset_folder().join(RIFLE_MAGAZINE).is_file());
     }
 
     #[test]

@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model viewer · The Beautiful Syndicate</title>
+<style>
+  :root {
+    --bg: #0d0f12; --panel: #15181d; --line: #262b33; --text: #e6e9ee; --dim: #8a93a0;
+    --accent: #3fd0c9; --accent-dim: #1d4f4d; --warn: #e8b04a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { display: grid; grid-template-columns: 320px 1fr; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto;
+    padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+  h1 { font-size: 14px; margin: 0; letter-spacing: .04em; text-transform: uppercase; }
+  h1 span { color: var(--accent); }
+  h2 { font-size: 11px; margin: 0 0 6px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
+  section { display: flex; flex-direction: column; gap: 6px; }
+  input[type=text], select { width: 100%; background: var(--bg); color: var(--text);
+    border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; font: inherit; }
+  select { height: 180px; }
+  button { background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    border-radius: 4px; padding: 6px 10px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.on { background: var(--accent-dim); border-color: var(--accent); }
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .row label { display: flex; gap: 5px; align-items: center; cursor: pointer; }
+  #clips { display: flex; flex-direction: column; gap: 3px; max-height: 300px; overflow-y: auto; }
+  #clips button { display: flex; justify-content: space-between; text-align: left; }
+  #clips button small { color: var(--dim); font-variant-numeric: tabular-nums; }
+  #clips button em { color: var(--accent); font-style: normal; font-size: 11px; margin-left: 6px; }
+  input[type=range] { flex: 1; accent-color: var(--accent); }
+  .num { font-variant-numeric: tabular-nums; color: var(--dim); min-width: 88px; text-align: right; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; }
+  dt { color: var(--dim); } dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .hint { color: var(--dim); font-size: 12px; }
+  kbd { border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; font-size: 11px; }
+  main { position: relative; overflow: hidden; }
+  canvas { display: block; }
+  #status { position: absolute; left: 50%; top: 16px; transform: translateX(-50%);
+    background: rgba(13,15,18,.85); border: 1px solid var(--line); border-radius: 4px;
+    padding: 6px 12px; pointer-events: none; }
+  #status:empty { display: none; }
+  #status.error { border-color: var(--warn); color: var(--warn); }
+  #drop { position: absolute; inset: 0; border: 2px dashed var(--accent); display: none;
+    align-items: center; justify-content: center; font-size: 16px; background: rgba(13,15,18,.6); }
+  main.dragging #drop { display: flex; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<aside>
+  <h1>Model <span>viewer</span></h1>
+
+  <section>
+    <h2>Model</h2>
+    <input id="filter" type="text" placeholder="Filter, e.g. warrior" autocomplete="off">
+    <select id="models" size="10"></select>
+    <div class="hint">Or drop a .glb on the view.</div>
+  </section>
+
+  <section>
+    <h2>Animations</h2>
+    <div id="clips"><div class="hint">No clips.</div></div>
+    <div class="row">
+      <button id="play" title="Space">Pause</button>
+      <button id="bind" title="Stop clips and show the bind pose">Bind pose</button>
+      <label><input id="loop" type="checkbox" checked> Loop</label>
+    </div>
+    <div class="row">
+      <span>Weapon</span>
+      <select id="weapon" style="height:auto;width:auto;flex:1">
+        <option value="auto">Auto (by clip)</option>
+        <option value="none">None</option>
+        <option value="pistol">Pistol</option>
+        <option value="rifle">Rifle</option>
+      </select>
+    </div>
+    <div class="row">
+      <input id="time" type="range" min="0" max="1" step="0.001" value="0">
+      <span id="timeText" class="num">0.00 / 0.00 s</span>
+    </div>
+    <div class="row">
+      <span>Speed</span>
+      <input id="speed" type="range" min="0.1" max="2" step="0.05" value="1">
+      <span id="speedText" class="num">1.00×</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>Extra clips</h2>
+    <div class="row">
+      <select id="clipSource" style="height:auto;flex:1"></select>
+      <button id="addClips" title="Play another file's clips on this model, matched by bone name">Add</button>
+    </div>
+    <div id="sources" class="hint">Warrior models get the game's fire clips from combat/fire.glb.</div>
+  </section>
+
+  <section>
+    <h2>View</h2>
+    <div class="row">
+      <button id="gameView" title="G">Game camera</button>
+      <button id="skeleton" title="S">Skeleton</button>
+      <button id="wire">Wireframe</button>
+      <button id="frame" title="F">Frame</button>
+    </div>
+    <div class="row">
+      <label title="The game scales Warrior3 to a 1.8 m person"><input id="personScale" type="checkbox"> Scale to 1.8 m</label>
+    </div>
+    <div class="hint">Game camera is the orthographic rig: yaw 45°, pitch 35°.</div>
+  </section>
+
+  <section>
+    <h2>Info</h2>
+    <dl id="info"></dl>
+  </section>
+
+  <div class="hint"><kbd>Space</kbd> play/pause · <kbd>←</kbd><kbd>→</kbd> clip · <kbd>G</kbd> game camera · <kbd>S</kbd> skeleton · <kbd>F</kbd> frame</div>
+</aside>
+
+<main id="view">
+  <div id="status"></div>
+  <div id="drop">Drop a .glb to view it</div>
+</main>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const $ = (id) => document.getElementById(id);
+const view = $('view');
+const status = (text, error = false) => { $('status').textContent = text; $('status').className = error ? 'error' : ''; };
+
+// Scene ---------------------------------------------------------------------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.shadowMap.enabled = true;
+view.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1a1e24);
+scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x30281f, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.position.set(4, 8, 5);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+scene.add(sun);
+const grid = new THREE.GridHelper(20, 20, 0x3fd0c9, 0x2a3038);
+grid.material.transparent = true;
+grid.material.opacity = 0.6;
+scene.add(grid);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShadowMaterial({ opacity: 0.3 }));
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+
+const perspective = new THREE.PerspectiveCamera(40, 1, 0.01, 500);
+const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 500);
+let camera = perspective;
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+// Model state ---------------------------------------------------------------
+const loader = new GLTFLoader();
+const clock = new THREE.Clock();
+let root = null, mixer = null, clips = [], current = null, currentIndex = -1;
+let skeletonHelper = null, rawHeight = 1, paused = false, scrubbing = false;
+let loadToken = 0, sources = [], guns = {}, lastGun = 'pistol';
+// For the devtools console: the loaded model, its guns, and the camera.
+window.viewer = { get root() { return root; }, get guns() { return guns; }, get camera() { return camera; }, controls };
+
+// The game plays these on the Warrior body (agents::animation::load_fire_clips) and
+// holds these meshes in `hand_r` (combat::range::attach_guns).
+const FIRE_CLIPS = 'third-party/combat/fire.glb';
+const GUN_FILES = { pistol: 'third-party/combat/pistol.glb', rifle: 'third-party/combat/rifle.glb' };
+/// Parts made for this game that ride on a gun in its own frame (combat::range::attach_guns).
+const GUN_PARTS = { rifle: ['models/rifle_magazine.glb'] };
+/// Warrior3 mesh height is 0.9995 m; the game scales it to 1.8 m (agents::walker::CHARACTER_SCALE).
+const CHARACTER_SCALE = 1.8 / 0.9995;
+const assetUrl = (path) => `/assets/${path.split('/').map(encodeURIComponent).join('/')}`;
+const loadGltf = (url) => new Promise((resolve, reject) => loader.load(url, resolve, undefined, reject));
+
+function isRightHand(name) {
+  const n = name.toLowerCase().split(/[:|]/).pop();
+  return n === 'hand_r' || n === 'righthand' || n === 'right_hand';
+}
+
+/// Same grip as `gun_grip` in src/combat/range.rs: columns of the rotation, hand-local offset,
+/// and a scale that cancels the person scale so the gun stays in metres next to the body.
+/// The pistol is drawn 1.5x: her hands are about 1.4x life size.
+function gunGrip(weapon) {
+  const V = THREE.Vector3;
+  const basis = weapon === 'pistol'
+    ? [new V(0, 0, -1), new V(-0.9781, -0.2079, 0), new V(-0.2079, 0.9781, 0)]
+    : [new V(0.0328, -0.9994, 0.0118), new V(-0.9406, -0.0349, -0.3377), new V(0.3379, 0, -0.9412)];
+  const offset = weapon === 'pistol' ? new V(-0.025, 0.065, -0.022) : new V(0.0099, 0.0623, -0.0094);
+  const size = weapon === 'pistol' ? 1.5 : 1;
+  const rotation = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(...basis));
+  return { offset, rotation, scale: size / CHARACTER_SCALE };
+}
+
+function disposeObject(object) {
+  object.traverse((o) => {
+    o.geometry?.dispose();
+    for (const m of [o.material].flat().filter(Boolean)) {
+      for (const v of Object.values(m)) if (v?.isTexture) v.dispose();
+      m.dispose();
+    }
+  });
+}
+
+async function attachGuns(token) {
+  let hand = null;
+  root.traverse((o) => { if (!hand && o.name && isRightHand(o.name)) hand = o; });
+  if (!hand) return;
+  for (const [weapon, path] of Object.entries(GUN_FILES)) {
+    if (!models.some((m) => m.path === path)) continue;
+    try {
+      const gltf = await loadGltf(assetUrl(path));
+      if (token !== loadToken) { disposeObject(gltf.scene); return; }
+      const g = gunGrip(weapon);
+      gltf.scene.position.copy(g.offset);
+      gltf.scene.quaternion.copy(g.rotation);
+      gltf.scene.scale.setScalar(g.scale);
+      gltf.scene.visible = false;
+      for (const part of GUN_PARTS[weapon] ?? []) {
+        try {
+          const p = await loadGltf(assetUrl(part));
+          if (token !== loadToken) { disposeObject(p.scene); disposeObject(gltf.scene); return; }
+          gltf.scene.add(p.scene);
+        } catch (err) {
+          console.warn(`gun part ${part}`, err);
+        }
+      }
+      gltf.scene.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+      hand.add(gltf.scene);
+      guns[weapon] = gltf.scene;
+    } catch (err) {
+      console.warn(`gun ${path}`, err);
+    }
+  }
+}
+
+function updateGuns() {
+  const mode = $('weapon').value;
+  const clipName = current?.getClip().name.toLowerCase() ?? '';
+  if (clipName.includes('rifle')) lastGun = 'rifle';
+  else if (clipName.includes('pistol')) lastGun = 'pistol';
+  // Auto mirrors the game: the equipped gun stays in hand, and a shot clip equips its gun.
+  const shown = mode === 'auto' ? lastGun : mode;
+  for (const [weapon, gun] of Object.entries(guns)) gun.visible = weapon === shown;
+}
+
+/// Plays another file's clips on this model. Three binds tracks by node name, so this
+/// works when the file was retargeted onto the same armature (fire.glb onto Warrior3).
+async function addClips(path, token = loadToken) {
+  if (!root || sources.includes(path)) return;
+  status(`Loading clips from ${path}…`);
+  try {
+    const gltf = await loadGltf(assetUrl(path));
+    disposeObject(gltf.scene);
+    if (token !== loadToken) return;
+    const have = new Set(clips.map((c) => c.name));
+    const source = path.split('/').pop();
+    let added = 0, matched = 0, total = 0;
+    for (const clip of gltf.animations) {
+      if (have.has(clip.name)) continue;
+      for (const track of clip.tracks) {
+        total++;
+        if (root.getObjectByName(THREE.PropertyBinding.parseTrackName(track.name).nodeName)) matched++;
+      }
+      clip.userData = { source };
+      clips.push(clip);
+      added++;
+    }
+    sources.push(path);
+    renderClips();
+    $('clipCount').textContent = clips.length;
+    $('sources').textContent = `Clips added from ${sources.join(', ')}.`;
+    const bound = total ? Math.round(matched / total * 100) : 100;
+    status(bound < 90 ? `${added} clips from ${source}: only ${bound}% of tracks match this model's bones.` : '', bound < 90);
+  } catch (err) {
+    status(`Could not load clips from ${path}: ${err.message ?? err}`, true);
+  }
+}
+
+function resize() {
+  const { clientWidth: w, clientHeight: h } = view;
+  renderer.setSize(w, h);
+  perspective.aspect = w / h;
+  perspective.updateProjectionMatrix();
+  fitOrtho();
+}
+
+function modelBox() {
+  const box = new THREE.Box3();
+  if (root) box.setFromObject(root);
+  if (box.isEmpty()) box.set(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5));
+  return box;
+}
+
+function fitOrtho() {
+  const { clientWidth: w, clientHeight: h } = view;
+  const height = Math.max(modelBox().getSize(new THREE.Vector3()).y, 0.5) * 1.6;
+  ortho.top = height / 2; ortho.bottom = -height / 2;
+  ortho.left = -height * w / h / 2; ortho.right = height * w / h / 2;
+  ortho.updateProjectionMatrix();
+}
+
+function frame() {
+  const box = modelBox();
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const radius = Math.max(size.length() / 2, 0.25);
+  controls.target.copy(center);
+  if (camera === ortho) {
+    // Same offset as `rig_transform` in src/camera.rs: yaw about +Y from +Z, pitch above the ground.
+    const yaw = THREE.MathUtils.degToRad(45), pitch = THREE.MathUtils.degToRad(35), d = radius * 6;
+    ortho.position.set(center.x + d * Math.cos(pitch) * Math.sin(yaw), center.y + d * Math.sin(pitch),
+      center.z + d * Math.cos(pitch) * Math.cos(yaw));
+    ortho.zoom = 1;
+    fitOrtho();
+  } else {
+    const d = radius / Math.sin(THREE.MathUtils.degToRad(perspective.fov / 2)) * 1.1;
+    perspective.position.copy(center).add(new THREE.Vector3(0.6, 0.35, 1).normalize().multiplyScalar(d));
+  }
+  camera.near = radius / 100; camera.far = radius * 100;
+  camera.updateProjectionMatrix();
+  controls.update();
+}
+
+function setCamera(next) {
+  camera = next;
+  controls.object = next;
+  $('gameView').classList.toggle('on', next === ortho);
+  // The game never orbits. Rotation is locked in that view so it stays the real angle.
+  controls.enableRotate = next !== ortho;
+  frame();
+}
+
+function disposeModel() {
+  if (!root) return;
+  if (skeletonHelper) { scene.remove(skeletonHelper); skeletonHelper.dispose(); skeletonHelper = null; }
+  mixer?.stopAllAction();
+  scene.remove(root);
+  disposeObject(root);
+  root = null; mixer = null; clips = []; current = null; currentIndex = -1;
+  sources = []; guns = {}; lastGun = 'pistol';
+  $('sources').textContent = 'Warrior models get the game\'s fire clips from combat/fire.glb.';
+}
+
+function loadModel(url, label, bytes) {
+  disposeModel();
+  const token = ++loadToken;
+  status(`Loading ${label}…`);
+  renderer.render(scene, camera);
+  loader.load(url, (gltf) => {
+    if (token !== loadToken) { disposeObject(gltf.scene); return; }
+    root = gltf.scene;
+    let meshes = 0, triangles = 0;
+    const bones = new Set();
+    root.traverse((o) => {
+      if (o.isMesh) {
+        meshes++;
+        o.castShadow = true;
+        // Bind-pose bounds can sit away from the posed body. The game skips this cull too.
+        if (o.isSkinnedMesh) { o.frustumCulled = false; o.skeleton.bones.forEach((b) => bones.add(b)); }
+        const g = o.geometry;
+        triangles += (g.index ? g.index.count : g.attributes.position.count) / 3;
+      }
+    });
+    scene.add(root);
+    rawHeight = Math.max(modelBox().getSize(new THREE.Vector3()).y, 1e-4);
+    applyScale();
+    mixer = new THREE.AnimationMixer(root);
+    mixer.addEventListener('finished', () => syncPlayButton());
+    clips = gltf.animations;
+    renderClips();
+    const size = modelBox().getSize(new THREE.Vector3());
+    $('info').innerHTML = [
+      ['File', label], ['Size', bytes ? `${(bytes / 1048576).toFixed(1)} MB` : '—'],
+      ['Meshes', meshes], ['Triangles', Math.round(triangles).toLocaleString()],
+      ['Bones', bones.size], ['Clips', clips.length],
+      ['Raw height', `${rawHeight.toFixed(3)} m`],
+      ['Bounds', `${size.x.toFixed(2)} × ${size.y.toFixed(2)} × ${size.z.toFixed(2)} m`],
+    ].map(([k, v]) => `<dt>${k}</dt><dd${k === 'Clips' ? ' id="clipCount"' : ''}>${escapeHtml(String(v))}</dd>`).join('');
+    if ($('skeleton').classList.contains('on')) toggleSkeleton(true);
+    frame();
+    status('');
+    attachGuns(token);
+    const extra = label.startsWith('third-party/warrior/') && models.some((m) => m.path === FIRE_CLIPS)
+      ? addClips(FIRE_CLIPS, token) : Promise.resolve();
+    // The URL may name a fire clip, so wait for the extra clips before choosing.
+    extra.then(() => {
+      if (token !== loadToken || current) return;
+      const wanted = new URLSearchParams(location.search).get('clip');
+      const found = clips.findIndex((c) => c.name === wanted);
+      if (clips.length) playClip(found >= 0 ? found : defaultClip());
+    });
+  }, (e) => {
+    if (e.total) status(`Loading ${label}… ${Math.round(e.loaded / e.total * 100)}%`);
+  }, (err) => status(`Could not load ${label}: ${err.message ?? err}`, true));
+}
+
+function defaultClip() {
+  const idle = clips.findIndex((c) => /^idle/i.test(c.name));
+  return idle >= 0 ? idle : 0;
+}
+
+function applyScale() {
+  if (!root) return;
+  root.scale.setScalar($('personScale').checked ? 1.8 / rawHeight : 1);
+  root.updateMatrixWorld(true);
+}
+
+// Animation -----------------------------------------------------------------
+function renderClips() {
+  const list = $('clips');
+  list.innerHTML = '';
+  if (!clips.length) { list.innerHTML = '<div class="hint">No clips.</div>'; return; }
+  clips.forEach((clip, i) => {
+    const b = document.createElement('button');
+    const from = clip.userData?.source ? `<em>${escapeHtml(clip.userData.source)}</em>` : '';
+    b.innerHTML = `<span>${escapeHtml(clip.name || `clip ${i}`)}${from}</span><small>${clip.duration.toFixed(2)} s</small>`;
+    b.onclick = () => playClip(i);
+    b.classList.toggle('on', i === currentIndex);
+    list.appendChild(b);
+  });
+}
+
+function playClip(i) {
+  if (!mixer || !clips[i]) return;
+  const next = mixer.clipAction(clips[i]);
+  next.reset();
+  next.setLoop($('loop').checked ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+  next.clampWhenFinished = true;
+  next.enabled = true;
+  next.setEffectiveWeight(1);
+  if (current && current !== next) next.crossFadeFrom(current, 0.25, false);
+  next.play();
+  current = next; currentIndex = i;
+  paused = false;
+  mixer.timeScale = Number($('speed').value);
+  [...$('clips').children].forEach((b, j) => b.classList.toggle('on', j === i));
+  $('time').max = clips[i].duration || 1;
+  const params = new URLSearchParams(location.search);
+  params.set('clip', clips[i].name);
+  history.replaceState(null, '', `?${params}`);
+  syncPlayButton();
+}
+
+function togglePause() {
+  if (!current) return;
+  if (!current.isRunning() && !paused) { playClip(currentIndex); return; }
+  paused = !paused;
+  syncPlayButton();
+}
+
+function syncPlayButton() {
+  $('play').textContent = current && current.isRunning() && !paused ? 'Pause' : 'Play';
+}
+
+function showBindPose() {
+  if (!mixer) return;
+  mixer.stopAllAction();
+  current = null; currentIndex = -1;
+  root.traverse((o) => { if (o.isSkinnedMesh) o.skeleton.pose(); });
+  [...$('clips').children].forEach((b) => b.classList.remove('on'));
+  syncPlayButton();
+}
+
+function toggleSkeleton(force) {
+  const on = force ?? !skeletonHelper;
+  if (skeletonHelper) { scene.remove(skeletonHelper); skeletonHelper.dispose(); skeletonHelper = null; }
+  if (on && root) {
+    skeletonHelper = new THREE.SkeletonHelper(root);
+    skeletonHelper.material.depthTest = false;
+    scene.add(skeletonHelper);
+  }
+  $('skeleton').classList.toggle('on', on);
+}
+
+// Model list ----------------------------------------------------------------
+let models = [];
+function renderModelList() {
+  const filter = $('filter').value.trim().toLowerCase();
+  const select = $('models');
+  const chosen = select.value;
+  select.innerHTML = '';
+  const groups = new Map();
+  for (const m of models) {
+    if (filter && !m.path.toLowerCase().includes(filter)) continue;
+    const top = m.path.split('/').slice(0, 2).join('/');
+    if (!groups.has(top)) groups.set(top, []);
+    groups.get(top).push(m);
+  }
+  for (const [top, items] of groups) {
+    const group = document.createElement('optgroup');
+    group.label = top;
+    for (const m of items) {
+      const o = document.createElement('option');
+      o.value = m.path;
+      o.textContent = m.path.slice(top.length + 1) || m.path;
+      o.title = `${m.path} · ${(m.bytes / 1048576).toFixed(1)} MB`;
+      group.appendChild(o);
+    }
+    select.appendChild(group);
+  }
+  if (chosen) select.value = chosen;
+}
+
+function openPath(path) {
+  const m = models.find((x) => x.path === path);
+  if (!m) return;
+  $('models').value = path;
+  const params = new URLSearchParams(location.search);
+  if (params.get('model') !== path) params.delete('clip');
+  params.set('model', path);
+  history.replaceState(null, '', `?${params}`);
+  loadModel(`/assets/${path.split('/').map(encodeURIComponent).join('/')}`, path, m.bytes);
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Wiring --------------------------------------------------------------------
+$('filter').oninput = renderModelList;
+$('models').onchange = (e) => openPath(e.target.value);
+$('play').onclick = togglePause;
+$('bind').onclick = showBindPose;
+$('loop').onchange = () => { if (currentIndex >= 0) playClip(currentIndex); };
+$('speed').oninput = (e) => {
+  if (mixer) mixer.timeScale = Number(e.target.value);
+  $('speedText').textContent = `${Number(e.target.value).toFixed(2)}×`;
+};
+$('time').oninput = (e) => {
+  if (!current) return;
+  scrubbing = true;
+  paused = true;
+  current.time = Number(e.target.value);
+  mixer.update(0);
+  syncPlayButton();
+};
+$('time').onchange = () => { scrubbing = false; };
+$('gameView').onclick = () => setCamera(camera === ortho ? perspective : ortho);
+$('skeleton').onclick = () => toggleSkeleton();
+$('wire').onclick = () => {
+  const on = !$('wire').classList.contains('on');
+  $('wire').classList.toggle('on', on);
+  root?.traverse((o) => { for (const m of [o.material].flat().filter(Boolean)) m.wireframe = on; });
+};
+$('frame').onclick = frame;
+$('addClips').onclick = () => addClips($('clipSource').value);
+$('personScale').onchange = () => { applyScale(); frame(); };
+
+window.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
+  if (e.target instanceof HTMLSelectElement && e.key.startsWith('Arrow')) return;
+  if (e.code === 'Space') { e.preventDefault(); togglePause(); }
+  else if (e.key === 'ArrowRight' && clips.length) playClip((currentIndex + 1) % clips.length);
+  else if (e.key === 'ArrowLeft' && clips.length) playClip((currentIndex - 1 + clips.length) % clips.length);
+  else if (e.key === 'g') $('gameView').click();
+  else if (e.key === 's') toggleSkeleton();
+  else if (e.key === 'f') frame();
+});
+
+view.addEventListener('dragover', (e) => { e.preventDefault(); view.classList.add('dragging'); });
+view.addEventListener('dragleave', () => view.classList.remove('dragging'));
+view.addEventListener('drop', (e) => {
+  e.preventDefault();
+  view.classList.remove('dragging');
+  const file = e.dataTransfer.files[0];
+  if (!file) return;
+  if (!/\.glb$/i.test(file.name)) { status('Drop a .glb (a .gltf needs its .bin and textures beside it).', true); return; }
+  const url = URL.createObjectURL(file);
+  loadModel(url, file.name, file.size);
+});
+
+window.addEventListener('resize', resize);
+resize();
+
+renderer.setAnimationLoop(() => {
+  const dt = clock.getDelta();
+  if (mixer && !paused) mixer.update(dt);
+  updateGuns();
+  if (current && !scrubbing) {
+    const d = current.getClip().duration || 1;
+    $('time').value = current.time;
+    $('timeText').textContent = `${current.time.toFixed(2)} / ${d.toFixed(2)} s`;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+});
+
+const response = await fetch('/api/models');
+models = await response.json();
+renderModelList();
+$('clipSource').innerHTML = models
+  .map((m) => `<option value="${escapeHtml(m.path)}"${m.path === FIRE_CLIPS ? ' selected' : ''}>${escapeHtml(m.path)}</option>`)
+  .join('');
+const wanted = new URLSearchParams(location.search).get('model');
+const fallback = ['third-party/warrior/warrior-play.glb', 'third-party/warrior/Warrior3.glb']
+  .find((p) => models.some((m) => m.path === p)) ?? models[0]?.path;
+const first = models.some((m) => m.path === wanted) ? wanted : fallback;
+if (first) openPath(first); else status('No .glb or .gltf files under assets/.', true);
+</script>
+</body>
+</html>
