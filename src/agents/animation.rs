@@ -349,8 +349,14 @@ pub(crate) fn drive_animation(
         } else {
             FIRE_BLEND
         };
+        // Backing away plays the walk and run in reverse; they loop, so the step wraps.
+        let gait_speed = if walker.backward { -1.0 } else { 1.0 };
+        let gaits = [nodes.walk, nodes.run, nodes.walk_legs, nodes.run_legs];
         let mut finished = Vec::new();
         for (node, active) in player.playing_animations_mut() {
+            if gaits.contains(node) {
+                active.set_speed(gait_speed);
+            }
             let target = if wanted.iter().any(|(want, _)| want == node) {
                 1.0
             } else {

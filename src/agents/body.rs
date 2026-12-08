@@ -8,8 +8,8 @@ use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
 
-use super::animation::WarriorClips;
-use super::walker::PlayerAvatar;
+use super::animation::{ClipNodes, WarriorClips};
+use super::walker::{Gait, PlayerAvatar, Walker};
 use crate::presentation::xray::BodyMaterial;
 
 /// Copied from `claude-ue5 project assets\ai models` (Tripo, CC BY 4.0). Gitignored under
@@ -137,11 +137,21 @@ pub(crate) fn hold_preview(
     }
 }
 
+/// The still bind meshes that cover the skinned body's first frames.
+type StillBody = Or<(With<BindStandIn>, With<BindPreview>)>;
+
 /// Capsule leaves when a bind mesh exists. The bind mesh leaves once the
 /// skinned body has been in view long enough to rasterize (~200 frames).
+///
+/// Until then the bind mesh holds the idle pose over the skinned body. Standing, the two
+/// coincide; walking, running, or shooting, its still legs would show beside the moving ones.
+/// So once the skinned body is armed and in view, the bind mesh hides while she moves or fires.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_stand_in(
     mut commands: Commands,
+    walker: Query<&Walker>,
+    armed: Query<(), With<ClipNodes>>,
+    mut shown: Query<&mut Visibility, StillBody>,
     bodies: Query<&ViewVisibility, (With<SkinnedMesh>, With<BodyMaterial>)>,
     capsules: Query<Entity, With<BodyStandIn>>,
     copies: Query<Entity, With<BindStandIn>>,
@@ -162,6 +172,18 @@ pub(crate) fn sync_stand_in(
         for entity in &capsules {
             commands.entity(entity).despawn();
         }
+    }
+    let posed = *seen > 0 && !armed.is_empty();
+    let still = walker
+        .iter()
+        .all(|walker| walker.gait == Gait::Idle && walker.fire_left <= 0.0);
+    let wanted = if posed && !still {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    for mut visibility in &mut shown {
+        visibility.set_if_neq(wanted);
     }
     // The bind T-pose draws before the posed skin. Keep the idle still over
     // it until the posed mesh has had time to take over.
