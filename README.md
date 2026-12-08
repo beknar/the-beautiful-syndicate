@@ -8,7 +8,7 @@ This repository is public: https://github.com/beknar/the-beautiful-syndicate
 
 ## Status
 
-The `graphics` branch opens on a city block instead of the world map: the Warrior walks there with the mouse or WASD, and R toggles run. The game binary otherwise covers phases 1 through 4: the isometric squad, modular destruction, the harbor city, and the campaign loop from world map to aftermath. Off that branch, the window starts on the world map. Enter, or the button on the panel, opens the briefing and then the mission. The mission uses Kenney characters and streets, plays the audio manifest, and draws a minimap. The release exe resolves that asset folder from the project tree, so launching it from `target/release` still loads the meshes. `check-imports` remains the catalog tool. It checks the import tables and does not start the game.
+The `graphics` branch opens on a city block instead of the world map: the Warrior walks there with the mouse or WASD, and R toggles run. The Weapon buttons at the bottom left, or keys 1 and 2, equip the pistol or the rifle; right click locks a range target and left click fires the equipped gun. The game binary otherwise covers phases 1 through 4: the isometric squad, modular destruction, the harbor city, and the campaign loop from world map to aftermath. Off that branch, the window starts on the world map. Enter, or the button on the panel, opens the briefing and then the mission. The mission uses Kenney characters and streets, plays the audio manifest, and draws a minimap. The release exe resolves that asset folder from the project tree, so launching it from `target/release` still loads the meshes. `check-imports` remains the catalog tool. It checks the import tables and does not start the game.
 
 ```text
 cargo test

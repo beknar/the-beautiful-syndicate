@@ -5,6 +5,7 @@
 
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::gltf::GltfAssetLabel;
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevy::world_serialization::WorldAssetRoot;
@@ -256,10 +257,14 @@ pub(crate) fn walk_input(
     clips: Res<Assets<AnimationClip>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    hud: Query<&Hovered>,
 ) {
     let Ok((mut transform, mut walker)) = walker.single_mut() else {
         return;
     };
+    // A click on a HUD button (the weapon choice) is not a click on the street.
+    let on_hud = hud.iter().any(Hovered::get);
+    let clicked = |button| !on_hud && mouse.just_pressed(button);
     let dt = time.delta_secs();
     walker.fire_left = (walker.fire_left - dt).max(0.0);
     walker.running = toggle_run(walker.running, keys.just_pressed(KeyCode::KeyR));
@@ -279,7 +284,7 @@ pub(crate) fn walk_input(
     {
         walker.lock = None;
     }
-    if mouse.just_pressed(MouseButton::Right) {
+    if clicked(MouseButton::Right) {
         let feet = Vec2::new(transform.translation.x, transform.translation.z);
         let nearest = targets.iter().filter_map(|(entity, target)| {
             let spot = Vec2::new(target.translation.x, target.translation.z);
@@ -304,7 +309,7 @@ pub(crate) fn walk_input(
             .ok()
             .map(|(_, target)| target.translation)
     });
-    let shoot = mouse.just_pressed(MouseButton::Left)
+    let shoot = clicked(MouseButton::Left)
         && locked_point.is_some_and(|point| {
             let flat = Vec2::new(
                 point.x - transform.translation.x,
@@ -336,7 +341,7 @@ pub(crate) fn walk_input(
             );
             spawn_tracer(&mut commands, &mut meshes, &mut materials, from, to);
         }
-    } else if mouse.just_pressed(MouseButton::Left)
+    } else if clicked(MouseButton::Left)
         && let Ok(window) = windows.single()
         && let Some(cursor) = window.cursor_position()
         && let Ok((camera, camera_transform)) = cameras.single()
