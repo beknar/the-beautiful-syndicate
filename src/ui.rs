@@ -1,3 +1,5 @@
+pub mod block_hud;
+
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, ActivateOnPress, Button};
 

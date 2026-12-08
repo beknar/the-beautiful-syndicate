@@ -1,3 +1,6 @@
+pub mod block;
+pub mod interiors;
+
 use std::collections::HashMap;
 
 use bevy::ecs::hierarchy::ChildOf;

@@ -1,3 +1,5 @@
+pub mod block;
+
 use bevy::camera::ScalingMode;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;

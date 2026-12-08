@@ -1,3 +1,5 @@
+pub mod xray;
+
 use bevy::prelude::*;
 
 use crate::flow::AppFlow;
