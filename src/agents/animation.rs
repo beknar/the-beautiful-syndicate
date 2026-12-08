@@ -72,6 +72,7 @@ pub(crate) struct ClipNodes {
     pistol: Option<AnimationNodeIndex>,
     rifle: Option<AnimationNodeIndex>,
     /// The gait clips with the upper body masked out.
+    idle_legs: AnimationNodeIndex,
     walk_legs: AnimationNodeIndex,
     run_legs: AnimationNodeIndex,
     /// The shot clips with the legs masked out.
@@ -83,17 +84,21 @@ impl ClipNodes {
     /// The node that plays the same gait clip over the other body region, so a gait carries
     /// on at the same step when a shot on the move starts or ends.
     fn twin_of(&self, node: AnimationNodeIndex) -> Option<AnimationNodeIndex> {
-        [(self.walk, self.walk_legs), (self.run, self.run_legs)]
-            .into_iter()
-            .find_map(|(full, legs)| {
-                if full == node {
-                    Some(legs)
-                } else if legs == node {
-                    Some(full)
-                } else {
-                    None
-                }
-            })
+        [
+            (self.idle, self.idle_legs),
+            (self.walk, self.walk_legs),
+            (self.run, self.run_legs),
+        ]
+        .into_iter()
+        .find_map(|(full, legs)| {
+            if full == node {
+                Some(legs)
+            } else if legs == node {
+                Some(full)
+            } else {
+                None
+            }
+        })
     }
 
     /// The nodes a pose plays, each with whether it loops.
@@ -115,10 +120,10 @@ impl ClipNodes {
             Pose::Gait(g) => vec![(gait(g), true)],
             Pose::Shot(weapon) => vec![(shot(weapon).unwrap_or(self.idle), false)],
             Pose::MovingShot(g, weapon) => {
-                let legs = if g == Gait::Run {
-                    self.run_legs
-                } else {
-                    self.walk_legs
+                let legs = match g {
+                    Gait::Idle => self.idle_legs,
+                    Gait::Walk => self.walk_legs,
+                    Gait::Run => self.run_legs,
                 };
                 match upper(weapon) {
                     Some(upper) => vec![(legs, true), (upper, false)],
@@ -274,6 +279,7 @@ pub(crate) fn arm_avatar(
                 run: full(&mut graph, &set.run),
                 pistol: fire.pistol.as_ref().map(|clip| full(&mut graph, clip)),
                 rifle: fire.rifle.as_ref().map(|clip| full(&mut graph, clip)),
+                idle_legs: legs(&mut graph, &set.idle),
                 walk_legs: legs(&mut graph, &set.walk),
                 run_legs: legs(&mut graph, &set.run),
                 pistol_upper: fire
@@ -368,12 +374,13 @@ const GAIT_BLEND: f32 = 0.12;
 const FIRE_BLEND: f32 = 0.06;
 
 /// What the body plays: a gait; a shot standing; or, when the walker kept moving to shoot, a
-/// shot over the gait's legs.
+/// shot over the gait's legs. A moving shot stays layered if she stops before it ends, or the
+/// full-body clip would restart the kick and drop the torso's turn toward the stand.
 fn pose_for(fire_left: f32, gait: Gait, weapon: Weapon, moving_shot: bool) -> Pose {
     if fire_left <= 0.0 {
         return Pose::Gait(gait);
     }
-    if moving_shot && gait != Gait::Idle {
+    if moving_shot {
         Pose::MovingShot(gait, weapon)
     } else {
         Pose::Shot(weapon)
@@ -592,8 +599,13 @@ mod tests {
             pose_for(0.3, Gait::Run, Rifle, true),
             Pose::MovingShot(Gait::Run, Rifle)
         );
+        // She stopped partway through a shot on the move: still the layered shot, idle legs.
+        assert_eq!(
+            pose_for(0.3, Gait::Idle, Pistol, true),
+            Pose::MovingShot(Gait::Idle, Pistol)
+        );
         // Standing, or a shot that stopped her to turn, plays the full-body shot.
-        assert_eq!(pose_for(0.3, Gait::Idle, Pistol, true), Pose::Shot(Pistol));
+        assert_eq!(pose_for(0.3, Gait::Idle, Pistol, false), Pose::Shot(Pistol));
         assert_eq!(pose_for(0.3, Gait::Walk, Pistol, false), Pose::Shot(Pistol));
     }
 

@@ -264,6 +264,37 @@ pub(crate) fn spawn_walker(
 
 type AimedTarget<'a> = (Entity, &'a Transform);
 
+/// What decides which way she faces this frame. Offsets are from her feet.
+pub(crate) struct FacingInputs {
+    pub(crate) current: Vec3,
+    pub(crate) firing: bool,
+    pub(crate) moving_shot: bool,
+    /// The stand the current shot is aimed at.
+    pub(crate) aimed: Option<Vec3>,
+    pub(crate) locked: Option<Vec3>,
+    pub(crate) travel: Option<Vec3>,
+}
+
+/// Mid-shot she turns only to the stand that shot is aimed at, and only when she stopped to
+/// fire: a shot ahead holds the heading its bullet left along, and a shot on the move keeps
+/// her heading (the torso turns instead). Otherwise she faces a locked stand while standing,
+/// and her travel while moving.
+pub(crate) fn facing_for(inputs: FacingInputs) -> Vec3 {
+    let face = |offset: Vec3| offset.with_y(0.0).try_normalize();
+    let chosen = if inputs.firing {
+        if inputs.moving_shot {
+            inputs.travel
+        } else {
+            inputs.aimed.and_then(face)
+        }
+    } else if inputs.travel.is_none() {
+        inputs.locked.and_then(face)
+    } else {
+        inputs.travel
+    };
+    chosen.unwrap_or(inputs.current)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn walk_input(
     mut commands: Commands,
@@ -405,24 +436,15 @@ pub(crate) fn walk_input(
         .aim_at
         .and_then(|entity| targets.get(entity).ok())
         .map(|(_, target)| target.translation);
-    if walker.fire_left > 0.0
-        && !walker.moving_shot
-        && let Some(point) = aim_point.or(locked_point)
-    {
-        let mut toward = point - transform.translation;
-        toward.y = 0.0;
-        if toward.length_squared() > 1e-6 {
-            walker.facing = toward.normalize();
-        }
-    } else if let Some(point) = locked_point.filter(|_| step.travel.is_none()) {
-        let mut toward = point - transform.translation;
-        toward.y = 0.0;
-        if toward.length_squared() > 1e-6 {
-            walker.facing = toward.normalize();
-        }
-    } else if let Some(travel) = step.travel {
-        walker.facing = travel;
-    }
+    let toward = |point: Vec3| point - transform.translation;
+    walker.facing = facing_for(FacingInputs {
+        current: walker.facing,
+        firing: walker.fire_left > 0.0,
+        moving_shot: walker.moving_shot,
+        aimed: aim_point.map(toward),
+        locked: locked_point.map(toward),
+        travel: step.travel,
+    });
     transform.rotation = Quat::from_rotation_y(heading_for(walker.facing, clip_yaw(walker.gait)));
     if walker.fire_left > 0.0 && walker.moving_shot {
         walker.twist = aim_point.map_or(0.0, |point| {
@@ -436,6 +458,34 @@ mod tests {
     use super::*;
     use crate::camera::rig_transform;
 
+    #[test]
+    fn mid_shot_she_faces_only_the_stand_that_shot_is_aimed_at() {
+        let inputs = |firing, moving_shot, aimed, travel| FacingInputs {
+            current: Vec3::Z,
+            firing,
+            moving_shot,
+            aimed,
+            locked: Some(Vec3::new(4.0, 1.0, 0.0)),
+            travel,
+        };
+        // A shot ahead, standing, with a stand locked: she holds the heading the bullet took.
+        assert_eq!(facing_for(inputs(true, false, None, None)), Vec3::Z);
+        // An aimed standing shot turns her to that stand.
+        let aimed = Some(Vec3::new(0.0, 0.5, -3.0));
+        assert_eq!(facing_for(inputs(true, false, aimed, None)), Vec3::NEG_Z);
+        // On the move she keeps her travel; stopping mid-shot holds the last heading.
+        assert_eq!(
+            facing_for(inputs(true, true, aimed, Some(Vec3::X))),
+            Vec3::X
+        );
+        assert_eq!(facing_for(inputs(true, true, aimed, None)), Vec3::Z);
+        // Between shots: a locked stand while standing, her travel while moving.
+        assert_eq!(facing_for(inputs(false, false, None, None)), Vec3::X);
+        assert_eq!(
+            facing_for(inputs(false, false, None, Some(Vec3::NEG_X))),
+            Vec3::NEG_X
+        );
+    }
     #[test]
     fn the_torso_turns_toward_a_target_off_her_heading() {
         use std::f32::consts::FRAC_PI_2;
