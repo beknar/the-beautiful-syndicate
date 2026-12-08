@@ -157,6 +157,13 @@ impl Plugin for CityBlockPlugin {
             )
             .add_systems(
                 PostUpdate,
+                // Over the clips' pose, before it reaches the skin.
+                animation::twist_torso
+                    .after(bevy::app::AnimationSystems)
+                    .before(bevy::transform::TransformSystems::Propagate),
+            )
+            .add_systems(
+                PostUpdate,
                 // After propagation, so a shot leaves from the muzzle where this frame's pose
                 // put it.
                 (walker::walk_input, range::fire_pending_shots)

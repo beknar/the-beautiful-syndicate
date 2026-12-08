@@ -143,7 +143,7 @@ pub(crate) fn refresh_hint(walker: Query<&Walker>, mut text: Query<&mut Text, Wi
             "no target"
         };
         *line = Text::new(format!(
-            "WASD or left click walks. R run ({mode}). Q E turn. F door. 1 2 weapon. Right click locks, left click shoots ({weapon}, {aim}). {gait}."
+            "WASD or left click walks. R run ({mode}). Q E turn. F door. 1 2 weapon. Right click locks, left click shoots ({weapon}, {aim}), Space shoots ahead. {gait}."
         ));
     }
 }
@@ -164,6 +164,9 @@ mod tests {
             lock: None,
             fire_left: 0.0,
             shot: 0,
+            moving_shot: false,
+            aim_at: None,
+            twist: 0.0,
         }
     }
 

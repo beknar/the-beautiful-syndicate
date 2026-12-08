@@ -1,6 +1,8 @@
 // Builds assets/third-party/combat/fire.glb: the Warrior3 armature with no mesh, plus
 //   pistol_shot, rifle_shot  authored here: a two-arm IK aim with one recoil kick,
 //                            ending on the aim so the one-shot clip holds it;
+//   rifle_shot_move          rifle_shot square to the target, for the upper body while
+//                            the legs walk or run (the game masks its hips and legs);
 //   knife_stab_1..3          MartialArtist3's Stab1..3 (CC BY 4.0), retargeted.
 //
 // Retargeting copies each bone's turn from its own rest pose in world space, not its
@@ -342,8 +344,13 @@ const RIFLE = {
   kick: { back: 0.012, pitch: 4 },
 };
 
-function rifleFrame(t) {
-  const R = RIFLE, G = RIFLE_GRIP, k = kickCurve(R, t);
+// The rifle on the move: the game leaves the hips to the walk or run, so the bladed stance
+// (two thirds of it in the hips) would swing the rifle off the target. Square to the target
+// instead, the head straight down the sights.
+const RIFLE_MOVING = { ...RIFLE, blade: 0, headTurn: 0 };
+
+function rifleFrame(t, R = RIFLE) {
+  const G = RIFLE_GRIP, k = kickCurve(R, t);
   const pose = clone(BASE);
   const Y = [0, 1, 0];
   // Turning away to the right (support side forward) is a negative turn about +Y.
@@ -416,7 +423,7 @@ function rifleFrame(t) {
   const { index, ...wraps } = R.fitted;
   curl(pose, 'l', R.support);
   pointThumb(pose, 'l', qrot(rot, qrot(qinv(level), R.thumb)));
-  if (t === 0) {
+  if (t === 0 && R === RIFLE) {
     console.log(`rifle: right arm at ${(reachR * 100).toFixed(1)}% of reach, left at ${(reachL * 100).toFixed(1)}%, support palm at mesh x ${forendX.toFixed(3)} m`);
     const pad = toMesh(fingerTip(pose, 'r', 'index', 0.008)).map((v) => v.toFixed(3));
     const wp = g.world(skel, pose);
@@ -563,6 +570,7 @@ function writeGlb(clips) {
 const clips = [
   bake('pistol_shot', READY + PISTOL.duration, pistolFrame),
   bake('rifle_shot', READY + RIFLE.duration, rifleFrame),
+  bake('rifle_shot_move', READY + RIFLE.duration, (t) => rifleFrame(t, RIFLE_MOVING)),
 ];
 if (fs.existsSync(STABS)) {
   const stabs = g.readGlb(STABS);

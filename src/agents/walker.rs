@@ -47,10 +47,30 @@ pub(crate) struct Walker {
     pub(crate) weapon: Weapon,
     /// Locked range target, if the walker is aiming at one.
     pub(crate) lock: Option<Entity>,
-    /// Seconds left on the current shot. Movement yields to the fire pose.
+    /// Seconds left on the current shot. Movement yields to the fire pose unless it is a
+    /// shot on the move.
     pub(crate) fire_left: f32,
     /// Increments on each accepted shot so the one-shot clip replays.
     pub(crate) shot: u32,
+    /// The current shot keeps her walking or running: the legs keep the gait and only the
+    /// upper body shoots.
+    pub(crate) moving_shot: bool,
+    /// The stand the current shot is aimed at; `None` for a shot straight ahead.
+    pub(crate) aim_at: Option<Entity>,
+    /// Radians the torso turns from her heading toward `aim_at` on a shot on the move.
+    pub(crate) twist: f32,
+}
+
+/// How far her torso turns from her heading to shoot on the move. A stand further round
+/// than this, she stops and turns to shoot.
+pub(crate) const TWIST_MAX: f32 = 80.0 * std::f32::consts::PI / 180.0;
+
+/// The turn about up from `facing` to `toward`, both flattened: positive toward her left
+/// (+Y rotation), within ±π.
+pub(crate) fn aim_yaw(facing: Vec3, toward: Vec3) -> f32 {
+    let from = facing.with_y(0.0).normalize_or_zero();
+    let to = toward.with_y(0.0).normalize_or_zero();
+    from.cross(to).y.atan2(from.dot(to))
 }
 
 /// The child that carries the playing body scene.
@@ -197,6 +217,9 @@ pub(crate) fn spawn_walker(
                 lock: None,
                 fire_left: 0.0,
                 shot: 0,
+                moving_shot: false,
+                aim_at: None,
+                twist: 0.0,
             },
             Transform::from_translation(SPAWN).with_scale(Vec3::splat(CHARACTER_SCALE)),
             Visibility::Visible,
@@ -307,16 +330,19 @@ pub(crate) fn walk_input(
             .ok()
             .map(|(_, target)| target.translation)
     });
-    let shoot = clicked(MouseButton::Left)
-        && locked_point.is_some_and(|point| {
-            let flat = Vec2::new(
-                point.x - transform.translation.x,
-                point.z - transform.translation.z,
-            );
-            flat.length() <= SHOOT_RANGE
-        });
-    if shoot {
-        walker.destination = None;
+    let to_lock = locked_point.map(|point| (point - transform.translation).with_y(0.0));
+    // Left click fires at the locked stand; Space fires straight along her heading.
+    let aimed = clicked(MouseButton::Left) && to_lock.is_some_and(|to| to.length() <= SHOOT_RANGE);
+    let ahead = !aimed && keys.just_pressed(KeyCode::Space);
+    if aimed || ahead {
+        // On the move she keeps going and turns her torso, unless the stand is too far round.
+        let within_twist =
+            !aimed || to_lock.is_some_and(|to| aim_yaw(walker.facing, to).abs() <= TWIST_MAX);
+        walker.moving_shot = walker.gait != Gait::Idle && within_twist;
+        if !walker.moving_shot {
+            walker.destination = None;
+        }
+        walker.aim_at = if aimed { walker.lock } else { None };
         let handle = match walker.weapon {
             Weapon::Pistol => fire.pistol.as_ref(),
             Weapon::Rifle => fire.rifle.as_ref(),
@@ -330,14 +356,13 @@ pub(crate) fn walk_input(
         walker.fire_left = duration;
         // The bullet leaves once the clip has the gun up, from wherever its muzzle is then
         // (combat::range::fire_pending_shots).
-        if let Some(target) = walker.lock {
-            commands.entity(walker_entity).insert(PendingShot {
-                weapon: walker.weapon,
-                target,
-                wait: SHOT_AT,
-                id: walker.shot,
-            });
-        }
+        commands.entity(walker_entity).insert(PendingShot {
+            weapon: walker.weapon,
+            target: walker.aim_at,
+            heading: walker.facing,
+            wait: SHOT_AT,
+            id: walker.shot,
+        });
     } else if clicked(MouseButton::Left)
         && let Ok(window) = windows.single()
         && let Some(cursor) = window.cursor_position()
@@ -358,7 +383,7 @@ pub(crate) fn walk_input(
         forward,
         right,
     );
-    if walker.fire_left > 0.0 {
+    if walker.fire_left > 0.0 && !walker.moving_shot {
         wish = Vec3::ZERO;
         walker.destination = None;
     }
@@ -376,8 +401,13 @@ pub(crate) fn walk_input(
     );
     walker.destination = step.destination;
     walker.gait = step.gait;
+    let aim_point = walker
+        .aim_at
+        .and_then(|entity| targets.get(entity).ok())
+        .map(|(_, target)| target.translation);
     if walker.fire_left > 0.0
-        && let Some(point) = locked_point
+        && !walker.moving_shot
+        && let Some(point) = aim_point.or(locked_point)
     {
         let mut toward = point - transform.translation;
         toward.y = 0.0;
@@ -394,12 +424,31 @@ pub(crate) fn walk_input(
         walker.facing = travel;
     }
     transform.rotation = Quat::from_rotation_y(heading_for(walker.facing, clip_yaw(walker.gait)));
+    if walker.fire_left > 0.0 && walker.moving_shot {
+        walker.twist = aim_point.map_or(0.0, |point| {
+            aim_yaw(walker.facing, point - transform.translation).clamp(-TWIST_MAX, TWIST_MAX)
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::camera::rig_transform;
+
+    #[test]
+    fn the_torso_turns_toward_a_target_off_her_heading() {
+        use std::f32::consts::FRAC_PI_2;
+        // Walking +Z, a stand to +X is on her left (her right is −X): a turn about +Y.
+        assert!((aim_yaw(Vec3::Z, Vec3::X) - FRAC_PI_2).abs() < 1e-5);
+        assert!((aim_yaw(Vec3::Z, Vec3::NEG_X) + FRAC_PI_2).abs() < 1e-5);
+        assert!(aim_yaw(Vec3::Z, Vec3::new(0.0, 3.0, 5.0)).abs() < 1e-5);
+        // The turn agrees with Bevy's +Y rotation.
+        let turned = Quat::from_rotation_y(aim_yaw(Vec3::Z, Vec3::new(1.0, 0.0, 1.0))) * Vec3::Z;
+        assert!(turned.distance(Vec3::new(1.0, 0.0, 1.0).normalize()) < 1e-5);
+        // A stand behind her is past the twist: she stops and turns instead.
+        assert!(aim_yaw(Vec3::Z, Vec3::new(0.2, 0.0, -1.0)).abs() > TWIST_MAX);
+    }
 
     #[test]
     fn wasd_follows_the_isometric_camera() {

@@ -4,9 +4,7 @@
 //! world +Y. The run clip's pelvis sits forward of that root; planting its translation
 //! on the idle hips keeps a stop from sliding backward.
 
-use std::time::Duration;
-
-use bevy::animation::{AnimationTargetId, animated_field};
+use bevy::animation::{ActiveAnimation, AnimationTargetId, animated_field};
 use bevy::prelude::*;
 
 use super::walker::{Gait, PlayerAvatar, Walker};
@@ -44,14 +42,27 @@ impl WarriorClips {
     }
 }
 
-/// Fire clips retargeted onto the Warrior3 armature. Absent until `fire.glb` loads.
+/// Fire clips authored for the Warrior3 armature. Absent until `fire.glb` loads.
 #[derive(Resource, Default)]
 pub(crate) struct FireClips {
     gltf: Option<Handle<Gltf>>,
     pub(crate) pistol: Option<Handle<AnimationClip>>,
     pub(crate) rifle: Option<Handle<AnimationClip>>,
+    /// The rifle square to the target, for the upper body on the move. The pistol's
+    /// isosceles stance is already square, so its one clip serves both.
+    rifle_moving: Option<Handle<AnimationClip>>,
     settled: bool,
 }
+
+/// Mask groups. A node masks the groups whose bits it sets: the legs-only gait nodes mask
+/// the upper body, the upper-body shot nodes mask the legs.
+const LOWER_BODY: u32 = 0;
+const UPPER_BODY: u32 = 1;
+/// The bone that starts the upper body. It and everything under it (the rest of the spine,
+/// both arms, the neck, and the head) belong to `UPPER_BODY`.
+const UPPER_ROOT: &str = "spine_01";
+/// Spine bones that share the torso's twist toward a target on the move, and their shares.
+const TWIST_BONES: [(&str, f32); 3] = [("spine_01", 0.3), ("spine_02", 0.3), ("spine_03", 0.4)];
 
 #[derive(Component)]
 pub(crate) struct ClipNodes {
@@ -60,19 +71,78 @@ pub(crate) struct ClipNodes {
     run: AnimationNodeIndex,
     pistol: Option<AnimationNodeIndex>,
     rifle: Option<AnimationNodeIndex>,
+    /// The gait clips with the upper body masked out.
+    walk_legs: AnimationNodeIndex,
+    run_legs: AnimationNodeIndex,
+    /// The shot clips with the legs masked out.
+    pistol_upper: Option<AnimationNodeIndex>,
+    rifle_upper: Option<AnimationNodeIndex>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+impl ClipNodes {
+    /// The node that plays the same gait clip over the other body region, so a gait carries
+    /// on at the same step when a shot on the move starts or ends.
+    fn twin_of(&self, node: AnimationNodeIndex) -> Option<AnimationNodeIndex> {
+        [(self.walk, self.walk_legs), (self.run, self.run_legs)]
+            .into_iter()
+            .find_map(|(full, legs)| {
+                if full == node {
+                    Some(legs)
+                } else if legs == node {
+                    Some(full)
+                } else {
+                    None
+                }
+            })
+    }
+
+    /// The nodes a pose plays, each with whether it loops.
+    fn for_pose(&self, pose: Pose) -> Vec<(AnimationNodeIndex, bool)> {
+        let gait = |gait| match gait {
+            Gait::Idle => self.idle,
+            Gait::Walk => self.walk,
+            Gait::Run => self.run,
+        };
+        let shot = |weapon| match weapon {
+            Weapon::Pistol => self.pistol,
+            Weapon::Rifle => self.rifle,
+        };
+        let upper = |weapon| match weapon {
+            Weapon::Pistol => self.pistol_upper,
+            Weapon::Rifle => self.rifle_upper,
+        };
+        match pose {
+            Pose::Gait(g) => vec![(gait(g), true)],
+            Pose::Shot(weapon) => vec![(shot(weapon).unwrap_or(self.idle), false)],
+            Pose::MovingShot(g, weapon) => {
+                let legs = if g == Gait::Run {
+                    self.run_legs
+                } else {
+                    self.walk_legs
+                };
+                match upper(weapon) {
+                    Some(upper) => vec![(legs, true), (upper, false)],
+                    None => vec![(gait(g), true)],
+                }
+            }
+        }
+    }
+}
+
+/// The spine bones that twist toward a target on the move, with their shares of the twist.
+#[derive(Component)]
+pub(crate) struct TwistBones(Vec<(Entity, f32)>);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Pose {
     Gait(Gait),
-    Pistol,
-    Rifle,
+    /// A shot standing still: one full-body clip.
+    Shot(Weapon),
+    /// A shot on the move: the legs keep the gait, the upper body plays the shot.
+    MovingShot(Gait, Weapon),
 }
 
-#[derive(Component)]
-pub(crate) struct ShownPose(Option<Pose>);
-
-/// Shot id last started on this avatar. A new id replays the same fire pose.
+/// Shot id last started on this avatar. A new id replays the shot clip.
 #[derive(Component)]
 pub(crate) struct ShownShot(u32);
 
@@ -102,11 +172,11 @@ pub(crate) fn load_fire_clips(mut fire: ResMut<FireClips>, assets: Res<Assets<Gl
         return;
     };
     for (name, clip) in &gltf.named_animations {
-        let name = name.to_ascii_lowercase();
-        if name.contains("pistol") {
-            fire.pistol = Some(clip.clone());
-        } else if name.contains("rifle") {
-            fire.rifle = Some(clip.clone());
+        match name.to_ascii_lowercase().as_str() {
+            "pistol_shot" => fire.pistol = Some(clip.clone()),
+            "rifle_shot" => fire.rifle = Some(clip.clone()),
+            "rifle_shot_move" => fire.rifle_moving = Some(clip.clone()),
+            _ => {}
         }
     }
     if fire.pistol.is_none() || fire.rifle.is_none() {
@@ -144,6 +214,7 @@ pub(crate) fn arm_avatar(
     avatars: Query<Entity, With<PlayerAvatar>>,
     players: Query<(), With<AnimationPlayer>>,
     armed: Query<(), With<ClipNodes>>,
+    bones: Query<(&Name, &AnimationTargetId)>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
 ) {
     if !planted.0 || !fire.settled {
@@ -157,27 +228,67 @@ pub(crate) fn arm_avatar(
             if players.get(entity).is_err() || armed.get(entity).is_ok() {
                 continue;
             }
-            let mut handles = vec![set.idle.clone(), set.walk.clone(), set.run.clone()];
-            let pistol_at = fire.pistol.clone().map(|handle| {
-                handles.push(handle);
-                handles.len() - 1
+            let mut graph = AnimationGraph::new();
+            let root = graph.root;
+            // Every bone joins the lower body except the upper root and what hangs from it.
+            let upper_root = children.iter_descendants(entity).find(|bone| {
+                bones
+                    .get(*bone)
+                    .is_ok_and(|(name, _)| name.as_str() == UPPER_ROOT)
             });
-            let rifle_at = fire.rifle.clone().map(|handle| {
-                handles.push(handle);
-                handles.len() - 1
-            });
-            let (graph, nodes) = AnimationGraph::from_clips(handles);
+            let upper: Vec<Entity> = upper_root
+                .into_iter()
+                .flat_map(|bone| std::iter::once(bone).chain(children.iter_descendants(bone)))
+                .collect();
+            for bone in std::iter::once(entity).chain(children.iter_descendants(entity)) {
+                if let Ok((_, target)) = bones.get(bone) {
+                    let group = if upper.contains(&bone) {
+                        UPPER_BODY
+                    } else {
+                        LOWER_BODY
+                    };
+                    graph.add_target_to_mask_group(*target, group);
+                }
+            }
+            let twist = TWIST_BONES
+                .iter()
+                .filter_map(|(name, share)| {
+                    upper
+                        .iter()
+                        .find(|bone| bones.get(**bone).is_ok_and(|(n, _)| n.as_str() == *name))
+                        .map(|bone| (*bone, *share))
+                })
+                .collect();
+            let full = |graph: &mut AnimationGraph, clip: &Handle<AnimationClip>| {
+                graph.add_clip(clip.clone(), 1.0, root)
+            };
+            let legs = |graph: &mut AnimationGraph, clip: &Handle<AnimationClip>| {
+                graph.add_clip_with_mask(clip.clone(), 1 << UPPER_BODY, 1.0, root)
+            };
+            let upper_only = |graph: &mut AnimationGraph, clip: &Handle<AnimationClip>| {
+                graph.add_clip_with_mask(clip.clone(), 1 << LOWER_BODY, 1.0, root)
+            };
+            let nodes = ClipNodes {
+                idle: full(&mut graph, &set.idle),
+                walk: full(&mut graph, &set.walk),
+                run: full(&mut graph, &set.run),
+                pistol: fire.pistol.as_ref().map(|clip| full(&mut graph, clip)),
+                rifle: fire.rifle.as_ref().map(|clip| full(&mut graph, clip)),
+                walk_legs: legs(&mut graph, &set.walk),
+                run_legs: legs(&mut graph, &set.run),
+                pistol_upper: fire
+                    .pistol
+                    .as_ref()
+                    .map(|clip| upper_only(&mut graph, clip)),
+                rifle_upper: fire
+                    .rifle_moving
+                    .as_ref()
+                    .map(|clip| upper_only(&mut graph, clip)),
+            };
             commands.entity(entity).insert((
                 AnimationGraphHandle(graphs.add(graph)),
-                AnimationTransitions::new(),
-                ClipNodes {
-                    idle: nodes[0],
-                    walk: nodes[1],
-                    run: nodes[2],
-                    pistol: pistol_at.map(|index| nodes[index]),
-                    rifle: rifle_at.map(|index| nodes[index]),
-                },
-                ShownPose(None),
+                nodes,
+                TwistBones(twist),
                 ShownShot(0),
             ));
         }
@@ -185,39 +296,68 @@ pub(crate) fn arm_avatar(
 }
 
 pub(crate) fn drive_animation(
+    time: Res<Time>,
     walker: Query<&Walker>,
-    mut anims: Query<(
-        &ClipNodes,
-        &mut ShownPose,
-        &mut ShownShot,
-        &mut AnimationTransitions,
-        &mut AnimationPlayer,
-    )>,
+    mut anims: Query<(&ClipNodes, &mut ShownShot, &mut AnimationPlayer)>,
 ) {
     let Ok(walker) = walker.single() else {
         return;
     };
-    for (nodes, mut shown, mut shown_shot, mut transitions, mut player) in &mut anims {
-        let pose = fire_pose(walker, nodes);
-        if !fire_pose_changed(shown.0, shown_shot.0, pose, walker.shot) {
-            continue;
+    let dt = time.delta_secs();
+    for (nodes, mut shown_shot, mut player) in &mut anims {
+        let pose = pose_for(
+            walker.fire_left,
+            walker.gait,
+            walker.weapon,
+            walker.moving_shot,
+        );
+        let wanted = nodes.for_pose(pose);
+        let new_shot = shown_shot.0 != walker.shot && !matches!(pose, Pose::Gait(_));
+        if new_shot {
+            shown_shot.0 = walker.shot;
         }
-        shown.0 = Some(pose);
-        shown_shot.0 = walker.shot;
-        let node = match pose {
-            Pose::Gait(Gait::Idle) => nodes.idle,
-            Pose::Gait(Gait::Walk) => nodes.walk,
-            Pose::Gait(Gait::Run) => nodes.run,
-            Pose::Pistol => nodes.pistol.unwrap_or(nodes.idle),
-            Pose::Rifle => nodes.rifle.unwrap_or(nodes.idle),
+        for &(node, looping) in &wanted {
+            if !player.is_playing_animation(node) {
+                // A gait picks up its twin's step, so the legs do not skip.
+                let step = nodes
+                    .twin_of(node)
+                    .and_then(|twin| player.animation(twin))
+                    .map(ActiveAnimation::seek_time);
+                let started = player.play(node);
+                started.set_weight(0.0);
+                if looping {
+                    started.repeat();
+                }
+                if let Some(step) = step {
+                    started.seek_to(step);
+                }
+            } else if new_shot
+                && !looping
+                && let Some(active) = player.animation_mut(node)
+            {
+                active.replay();
+            }
+        }
+        let blend = if matches!(pose, Pose::Gait(_)) {
+            GAIT_BLEND
+        } else {
+            FIRE_BLEND
         };
-        let blend = match pose {
-            Pose::Pistol | Pose::Rifle => FIRE_BLEND,
-            Pose::Gait(_) => GAIT_BLEND,
-        };
-        let playing = transitions.play(&mut player, node, Duration::from_secs_f32(blend));
-        if matches!(pose, Pose::Gait(_)) {
-            playing.repeat();
+        let mut finished = Vec::new();
+        for (node, active) in player.playing_animations_mut() {
+            let target = if wanted.iter().any(|(want, _)| want == node) {
+                1.0
+            } else {
+                0.0
+            };
+            let weight = step_weight(active.weight(), target, dt, blend);
+            active.set_weight(weight);
+            if target == 0.0 && weight == 0.0 {
+                finished.push(*node);
+            }
+        }
+        for node in finished {
+            player.stop(node);
         }
     }
 }
@@ -227,25 +367,66 @@ const GAIT_BLEND: f32 = 0.12;
 /// clip's steady aim, so the gun is fully up and still when it fires at `SHOT_AT`.
 const FIRE_BLEND: f32 = 0.06;
 
-fn fire_pose(walker: &Walker, nodes: &ClipNodes) -> Pose {
-    if walker.fire_left > 0.0 {
-        match walker.weapon {
-            Weapon::Pistol if nodes.pistol.is_some() => return Pose::Pistol,
-            Weapon::Rifle if nodes.rifle.is_some() => return Pose::Rifle,
-            _ => {}
+/// What the body plays: a gait; a shot standing; or, when the walker kept moving to shoot, a
+/// shot over the gait's legs.
+fn pose_for(fire_left: f32, gait: Gait, weapon: Weapon, moving_shot: bool) -> Pose {
+    if fire_left <= 0.0 {
+        return Pose::Gait(gait);
+    }
+    if moving_shot && gait != Gait::Idle {
+        Pose::MovingShot(gait, weapon)
+    } else {
+        Pose::Shot(weapon)
+    }
+}
+
+/// Moves a clip weight toward its target, all the way over `blend` seconds.
+fn step_weight(current: f32, target: f32, dt: f32, blend: f32) -> f32 {
+    let step = if blend > 0.0 { dt / blend } else { 1.0 };
+    if current < target {
+        (current + step).min(target)
+    } else {
+        (current - step).max(target)
+    }
+}
+
+/// Twists the torso toward the target on a shot on the move, after the clips have posed it
+/// and before transforms propagate. The twist is about world up, shared down the spine, and
+/// scaled by the upper-body shot's weight so it eases in and out with the shot.
+pub(crate) fn twist_torso(
+    walker: Query<&Walker>,
+    players: Query<(&ClipNodes, &TwistBones, &AnimationPlayer)>,
+    mut bones: Query<(&mut Transform, &ChildOf)>,
+    globals: Query<&GlobalTransform>,
+) {
+    let Ok(walker) = walker.single() else {
+        return;
+    };
+    for (nodes, twist, player) in &players {
+        let shot_weight = [nodes.pistol_upper, nodes.rifle_upper]
+            .into_iter()
+            .flatten()
+            .filter_map(|node| player.animation(node))
+            .map(ActiveAnimation::weight)
+            .fold(0.0, f32::max);
+        let angle = walker.twist * shot_weight;
+        if angle.abs() < 1e-4 {
+            continue;
+        }
+        for &(bone, share) in &twist.0 {
+            let Ok((mut transform, parent)) = bones.get_mut(bone) else {
+                continue;
+            };
+            // World up in the parent's frame. Last frame's parent rotation is close enough:
+            // the twist is about world up, which turning the parent about up leaves alone.
+            let Ok(parent) = globals.get(parent.parent()) else {
+                continue;
+            };
+            let up = parent.rotation().inverse() * Vec3::Y;
+            transform.rotation = Quat::from_axis_angle(up, angle * share) * transform.rotation;
         }
     }
-    Pose::Gait(walker.gait)
 }
-
-/// A repeated click keeps the same pose enum. The shot id is what restarts the clip.
-fn fire_pose_changed(shown: Option<Pose>, shown_shot: u32, pose: Pose, shot: u32) -> bool {
-    if shown != Some(pose) {
-        return true;
-    }
-    shown_shot != shot && matches!(pose, Pose::Pistol | Pose::Rifle)
-}
-
 /// Run pelvis X is forward of the idle hips (root rest sends local +X to parent +Z, and
 /// local +Z to parent +Y). Put the hips over the idle baseline so the blend does not slide,
 /// but keep the run's own height and bob: it crouches lower than idle, and lifting it to the
@@ -401,21 +582,42 @@ mod tests {
     }
 
     #[test]
-    fn a_second_shot_replays_the_same_fire_pose() {
-        assert!(fire_pose_changed(None, 0, Pose::Pistol, 1));
-        assert!(!fire_pose_changed(Some(Pose::Pistol), 1, Pose::Pistol, 1));
-        assert!(fire_pose_changed(Some(Pose::Pistol), 1, Pose::Pistol, 2));
-        assert!(fire_pose_changed(
-            Some(Pose::Pistol),
-            2,
-            Pose::Gait(Gait::Idle),
-            2
-        ));
-        assert!(!fire_pose_changed(
-            Some(Pose::Gait(Gait::Idle)),
-            1,
-            Pose::Gait(Gait::Idle),
-            2
-        ));
+    fn a_shot_on_the_move_keeps_the_legs_walking() {
+        use Weapon::{Pistol, Rifle};
+        assert_eq!(
+            pose_for(0.0, Gait::Walk, Rifle, true),
+            Pose::Gait(Gait::Walk)
+        );
+        assert_eq!(
+            pose_for(0.3, Gait::Run, Rifle, true),
+            Pose::MovingShot(Gait::Run, Rifle)
+        );
+        // Standing, or a shot that stopped her to turn, plays the full-body shot.
+        assert_eq!(pose_for(0.3, Gait::Idle, Pistol, true), Pose::Shot(Pistol));
+        assert_eq!(pose_for(0.3, Gait::Walk, Pistol, false), Pose::Shot(Pistol));
+    }
+
+    #[test]
+    fn clip_weights_blend_over_the_blend_time() {
+        let mut weight = 0.0;
+        for _ in 0..3 {
+            weight = step_weight(weight, 1.0, 0.02, FIRE_BLEND);
+        }
+        assert!((weight - 1.0).abs() < 1e-5);
+        assert!((step_weight(1.0, 0.0, 0.06, GAIT_BLEND) - 0.5).abs() < 1e-5);
+        assert_eq!(step_weight(0.2, 0.0, 1.0, GAIT_BLEND), 0.0);
+    }
+
+    #[test]
+    fn the_masks_split_the_body_at_the_spine() {
+        // Legs-only gait nodes mask the upper body; upper-body shot nodes mask the legs, so no
+        // bone is driven by both in a shot on the move.
+        let legs_mask: u64 = 1 << UPPER_BODY;
+        let upper_mask: u64 = 1 << LOWER_BODY;
+        assert_eq!(legs_mask & upper_mask, 0);
+        assert_eq!(legs_mask | upper_mask, 0b11);
+        assert_eq!(TWIST_BONES[0].0, UPPER_ROOT);
+        let shares: f32 = TWIST_BONES.iter().map(|(_, share)| share).sum();
+        assert!((shares - 1.0).abs() < 1e-5);
     }
 }
