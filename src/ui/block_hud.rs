@@ -167,6 +167,7 @@ mod tests {
             moving_shot: false,
             aim_at: None,
             twist: 0.0,
+            backward: false,
         }
     }
 

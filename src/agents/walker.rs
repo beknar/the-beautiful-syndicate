@@ -59,11 +59,37 @@ pub(crate) struct Walker {
     pub(crate) aim_at: Option<Entity>,
     /// Radians the torso turns from her heading toward `aim_at` on a shot on the move.
     pub(crate) twist: f32,
+    /// She is backing away from a locked stand: facing it, legs playing the gait in reverse.
+    pub(crate) backward: bool,
 }
 
-/// How far her torso turns from her heading to shoot on the move. A stand further round
-/// than this, she stops and turns to shoot.
-pub(crate) const TWIST_MAX: f32 = 80.0 * std::f32::consts::PI / 180.0;
+/// How far her torso turns from her heading to shoot on the move. Backing away (`backs_away`)
+/// keeps a locked stand within this of her heading, near enough.
+pub(crate) const TWIST_MAX: f32 = 90.0 * std::f32::consts::PI / 180.0;
+
+/// Moving away from a locked stand in range, she backs off facing it. She turns round once the
+/// stand is more than 90 degrees plus this off her travel, and back past 90 minus it, so a
+/// path along the 90 degree line does not flip her every frame.
+const BACKPEDAL_HYSTERESIS: f32 = 5.0 * std::f32::consts::PI / 180.0;
+
+/// Whether she backs away this frame: moving, with a locked stand in shooting range behind
+/// her travel. `to_lock` is the offset from her feet to the stand.
+pub(crate) fn backs_away(was: bool, travel: Option<Vec3>, to_lock: Option<Vec3>) -> bool {
+    let (Some(travel), Some(to_lock)) = (travel, to_lock) else {
+        return false;
+    };
+    if to_lock.with_y(0.0).length() > SHOOT_RANGE {
+        return false;
+    }
+    let off = aim_yaw(travel, to_lock).abs();
+    let turn_at = std::f32::consts::FRAC_PI_2
+        + if was {
+            -BACKPEDAL_HYSTERESIS
+        } else {
+            BACKPEDAL_HYSTERESIS
+        };
+    off > turn_at
+}
 
 /// The turn about up from `facing` to `toward`, both flattened: positive toward her left
 /// (+Y rotation), within ±π.
@@ -220,6 +246,7 @@ pub(crate) fn spawn_walker(
                 moving_shot: false,
                 aim_at: None,
                 twist: 0.0,
+                backward: false,
             },
             Transform::from_translation(SPAWN).with_scale(Vec3::splat(CHARACTER_SCALE)),
             Visibility::Visible,
@@ -366,10 +393,9 @@ pub(crate) fn walk_input(
     let aimed = clicked(MouseButton::Left) && to_lock.is_some_and(|to| to.length() <= SHOOT_RANGE);
     let ahead = !aimed && keys.just_pressed(KeyCode::Space);
     if aimed || ahead {
-        // On the move she keeps going and turns her torso, unless the stand is too far round.
-        let within_twist =
-            !aimed || to_lock.is_some_and(|to| aim_yaw(walker.facing, to).abs() <= TWIST_MAX);
-        walker.moving_shot = walker.gait != Gait::Idle && within_twist;
+        // On the move she keeps going and turns her torso toward the stand. Backing away keeps
+        // a stand behind her travel in front of her, so no stand is too far round.
+        walker.moving_shot = walker.gait != Gait::Idle;
         if !walker.moving_shot {
             walker.destination = None;
         }
@@ -432,6 +458,11 @@ pub(crate) fn walk_input(
     );
     walker.destination = step.destination;
     walker.gait = step.gait;
+    let to_lock = locked_point.map(|point| point - transform.translation);
+    walker.backward = backs_away(walker.backward, step.travel, to_lock);
+    let travel = step
+        .travel
+        .map(|travel| if walker.backward { -travel } else { travel });
     let aim_point = walker
         .aim_at
         .and_then(|entity| targets.get(entity).ok())
@@ -443,7 +474,7 @@ pub(crate) fn walk_input(
         moving_shot: walker.moving_shot,
         aimed: aim_point.map(toward),
         locked: locked_point.map(toward),
-        travel: step.travel,
+        travel,
     });
     transform.rotation = Quat::from_rotation_y(heading_for(walker.facing, clip_yaw(walker.gait)));
     if walker.fire_left > 0.0 && walker.moving_shot {
@@ -457,6 +488,30 @@ pub(crate) fn walk_input(
 mod tests {
     use super::*;
     use crate::camera::rig_transform;
+
+    #[test]
+    fn she_backs_away_from_a_locked_stand_behind_her_travel() {
+        let behind = Some(Vec3::new(1.0, 0.0, -6.0));
+        let ahead = Some(Vec3::new(1.0, 0.0, 6.0));
+        assert!(backs_away(false, Some(Vec3::Z), behind));
+        assert!(!backs_away(false, Some(Vec3::Z), ahead));
+        // Standing, unlocked, or the stand out of range: no backing away.
+        assert!(!backs_away(false, None, behind));
+        assert!(!backs_away(false, Some(Vec3::Z), None));
+        assert!(!backs_away(
+            false,
+            Some(Vec3::Z),
+            Some(Vec3::Z * -(SHOOT_RANGE + 1.0))
+        ));
+        // Just past square to her travel, she keeps whichever way she was going.
+        let just_past = Some(Quat::from_rotation_y(-92f32.to_radians()) * Vec3::Z * 5.0);
+        assert!(backs_away(true, Some(Vec3::Z), just_past));
+        assert!(!backs_away(false, Some(Vec3::Z), just_past));
+        // Backing away, the stand is within the torso's turn of the way she faces.
+        let facing = -Vec3::Z;
+        let to_stand = Quat::from_rotation_y(-95f32.to_radians()) * Vec3::Z;
+        assert!(aim_yaw(facing, to_stand).abs() <= TWIST_MAX);
+    }
 
     #[test]
     fn mid_shot_she_faces_only_the_stand_that_shot_is_aimed_at() {
