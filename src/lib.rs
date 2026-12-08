@@ -1,8 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use bevy::asset::AssetPlugin;
-use bevy::asset::io::AssetSourceBuilder;
-use bevy::asset::io::file::FileAssetReader;
+use bevy::gltf::{GltfPlugin, GltfSkinnedMeshBoundsPolicy};
 use bevy::prelude::*;
 use bevy::window::WindowPlugin;
 
@@ -21,7 +20,6 @@ pub mod dressing;
 pub mod drugs;
 pub mod events;
 pub mod flow;
-pub mod graphics;
 pub mod missions;
 pub mod navigation;
 pub mod persuasion;
@@ -55,16 +53,6 @@ pub fn add_game_plugins(app: &mut App) {
 
 pub fn run() {
     let mut app = App::new();
-    // Warrior3 stays outside the repo. The source is registered before AssetPlugin
-    // so `warrior://Warrior3.glb` is an approved folder, not an open disk path.
-    app.register_asset_source(
-        "warrior",
-        AssetSourceBuilder::new(|| {
-            Box::new(FileAssetReader::new(
-                r"E:\code\tbc-rust\claude-ue5\ai models",
-            ))
-        }),
-    );
     // An absolute folder, so double-clicking target/release/the-beautiful-syndicate.exe
     // still loads Kenney meshes. Bevy otherwise uses the exe directory, which has no assets/.
     app.add_plugins(
@@ -79,11 +67,95 @@ pub fn run() {
             .set(AssetPlugin {
                 file_path: asset_folder().to_string_lossy().into_owned(),
                 ..default()
+            })
+            // Bind-pose bounds sit away from the posed body, so the skinned
+            // mesh is frustum-culled from the first frame and never draws.
+            // Skip that cull. The body is one mesh.
+            .set(GltfPlugin {
+                skinned_mesh_bounds_policy: GltfSkinnedMeshBoundsPolicy::NoFrustumCulling,
+                ..GltfPlugin::default()
             }),
     )
     .insert_resource(ClearColor(Color::srgb(0.45, 0.62, 0.78)))
-    .add_plugins(graphics::GraphicsPlugin);
+    .add_plugins(CityBlockPlugin);
     app.run();
+}
+
+/// The isometric city block: one walker, the vault street, four enterable shells, and a range.
+///
+/// Systems live in the modules that own their components. This plugin only fixes their
+/// order, which matters: clips load and plant before the avatar is armed, the camera
+/// settles before shells open, and the silhouette is decided before stand-ins retire.
+pub struct CityBlockPlugin;
+
+impl Plugin for CityBlockPlugin {
+    fn build(&self, app: &mut App) {
+        use agents::{animation, body, walker};
+        use camera::block as block_camera;
+        use city::{block, interiors};
+        use combat::range;
+        use presentation::xray;
+        use ui::block_hud;
+
+        app.add_plugins(MaterialPlugin::<xray::SilhouetteMaterial>::default())
+            .insert_resource(block_camera::block_rig())
+            .init_resource::<animation::WarriorClips>()
+            .init_resource::<animation::FireClips>()
+            .init_resource::<animation::RunPlanted>()
+            .init_resource::<block::DoorStates>()
+            .add_systems(
+                Startup,
+                (
+                    walker::spawn_walker,
+                    animation::request_fire_clips,
+                    block_camera::spawn_block_camera,
+                    block::spawn_block,
+                    interiors::spawn_interiors,
+                    range::spawn_targets,
+                    block_hud::spawn_hint,
+                ),
+            )
+            .add_systems(
+                Update,
+                (
+                    animation::load_clips,
+                    animation::plant_run_clip,
+                    animation::load_fire_clips,
+                    animation::arm_avatar,
+                    xray::prepare_xray,
+                    xray::attach_xray,
+                    block_camera::turn_camera,
+                    block_camera::zoom,
+                    block_camera::follow_walker,
+                    block_camera::sync_camera,
+                    animation::drive_animation,
+                    block_hud::refresh_hint,
+                    block::tile_ground,
+                    block::double_side_city,
+                    block::open_shells,
+                    xray::show_xray,
+                )
+                    .chain(),
+            )
+            .add_systems(
+                Update,
+                (
+                    interiors::seat_props,
+                    range::attach_guns,
+                    range::show_equipped_gun,
+                    range::fade_tracers,
+                    body::load_warrior,
+                    body::show_bind_copy,
+                    body::hold_preview,
+                    body::sync_stand_in,
+                )
+                    .after(xray::show_xray),
+            )
+            .add_systems(
+                PostUpdate,
+                walker::walk_input.after(bevy::transform::TransformSystems::Propagate),
+            );
+    }
 }
 
 /// Directory that contains `models/` and `kenney/`.

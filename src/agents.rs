@@ -1,3 +1,7 @@
+pub mod animation;
+pub mod body;
+pub mod walker;
+
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
