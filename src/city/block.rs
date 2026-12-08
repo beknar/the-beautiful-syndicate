@@ -7,12 +7,13 @@
 use bevy::asset::AssetEvent;
 use bevy::gltf::GltfAssetLabel;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap};
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 
 use crate::agents::walker::{BODY_RADIUS, Walker, heading_for};
 use crate::asset_folder;
-use crate::camera::block::camera_planar_offset;
+use crate::camera::block::{block_rig, camera_planar_offset};
 use crate::camera::{IsometricRig, rig_transform};
 
 /// Vault meshes are authored in centimetres.
@@ -844,6 +845,25 @@ pub(crate) fn character_occluded(feet: Vec3, rig: &IsometricRig, doors_open: &[b
 #[derive(Resource)]
 pub(crate) struct GroundTexture(Handle<Image>);
 
+const SUN_SHADOW_MAP: usize = 4096;
+/// In shadow-map texels. Bevy's default (1.8) pushed the walker's shadow off her feet.
+const SUN_NORMAL_BIAS: f32 = 0.6;
+
+/// Shadow cascades fitted to the block camera, which looks at the street from `distance`
+/// metres. Bevy's defaults run four cascades out to 150 m, the first ending at 10 m, so the
+/// street fell in a coarse slice and the walker's shadow came out blurred and detached. The
+/// first cascade here holds the street round the camera's focus; the second, the far side
+/// of a zoomed-out view.
+pub(crate) fn sun_cascades(distance: f32) -> CascadeShadowConfigBuilder {
+    CascadeShadowConfigBuilder {
+        num_cascades: 2,
+        minimum_distance: distance - 25.0,
+        first_cascade_far_bound: distance + 15.0,
+        maximum_distance: distance + 70.0,
+        ..default()
+    }
+}
+
 /// Ground plane, sun, streets, and the four shells with their floors and roofs.
 pub(crate) fn spawn_block(
     mut commands: Commands,
@@ -851,12 +871,17 @@ pub(crate) fn spawn_block(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    commands.insert_resource(DirectionalLightShadowMap {
+        size: SUN_SHADOW_MAP,
+    });
     commands.spawn((
         DirectionalLight {
             illuminance: 6_000.0,
             shadow_maps_enabled: true,
+            shadow_normal_bias: SUN_NORMAL_BIAS,
             ..default()
         },
+        sun_cascades(block_rig().distance).build(),
         Transform::from_xyz(18.0, 28.0, 12.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     let mut ground = StandardMaterial {
@@ -1056,6 +1081,28 @@ mod tests {
     use super::*;
     use crate::agents::walker::SPAWN;
     use crate::camera::block::{Turn, block_rig, turn_yaw};
+
+    #[test]
+    fn the_walkers_shadow_falls_in_the_sharp_cascade() {
+        // The camera follows the walker, so her feet sit near its focus. Their view depth,
+        // and the street a few metres round her, must fall inside the first cascade.
+        let rig = block_rig();
+        let camera = rig_transform(&rig);
+        let cascades = sun_cascades(rig.distance);
+        for offset in [
+            Vec3::ZERO,
+            Vec3::X * 6.0,
+            Vec3::Z * -6.0,
+            Vec3::new(4.0, 3.0, 4.0),
+        ] {
+            let depth = (SPAWN + offset - camera.translation).dot(camera.forward().as_vec3());
+            assert!(
+                depth > cascades.minimum_distance + 5.0
+                    && depth < cascades.first_cascade_far_bound - 5.0,
+                "depth {depth} outside the first cascade"
+            );
+        }
+    }
 
     #[test]
     fn pieces_sit_on_the_floor() {

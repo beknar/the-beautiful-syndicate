@@ -103,6 +103,7 @@ impl Plugin for CityBlockPlugin {
             .init_resource::<animation::FireClips>()
             .init_resource::<animation::RunPlanted>()
             .init_resource::<block::DoorStates>()
+            .init_resource::<range::ShotFxAssets>()
             .add_systems(
                 Startup,
                 (
@@ -113,6 +114,7 @@ impl Plugin for CityBlockPlugin {
                     interiors::spawn_interiors,
                     range::spawn_targets,
                     block_hud::spawn_hint,
+                    block_hud::spawn_weapon_choice,
                 ),
             )
             .add_systems(
@@ -130,6 +132,7 @@ impl Plugin for CityBlockPlugin {
                     block_camera::sync_camera,
                     animation::drive_animation,
                     block_hud::refresh_hint,
+                    block_hud::show_weapon_choice,
                     block::tile_ground,
                     block::double_side_city,
                     block::open_shells,
@@ -143,7 +146,8 @@ impl Plugin for CityBlockPlugin {
                     interiors::seat_props,
                     range::attach_guns,
                     range::show_equipped_gun,
-                    range::fade_tracers,
+                    range::sway_targets,
+                    range::play_shot_fx,
                     body::load_warrior,
                     body::show_bind_copy,
                     body::hold_preview,
@@ -153,8 +157,20 @@ impl Plugin for CityBlockPlugin {
             )
             .add_systems(
                 PostUpdate,
-                walker::walk_input.after(bevy::transform::TransformSystems::Propagate),
-            );
+                // Over the clips' pose, before it reaches the skin.
+                animation::twist_torso
+                    .after(bevy::app::AnimationSystems)
+                    .before(bevy::transform::TransformSystems::Propagate),
+            )
+            .add_systems(
+                PostUpdate,
+                // After propagation, so a shot leaves from the muzzle where this frame's pose
+                // put it.
+                (walker::walk_input, range::fire_pending_shots)
+                    .chain()
+                    .after(bevy::transform::TransformSystems::Propagate),
+            )
+            .add_observer(block_hud::on_weapon_choice);
     }
 }
 
