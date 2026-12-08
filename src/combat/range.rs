@@ -1,5 +1,9 @@
-//! Range practice on the city block: bullseye stands, the walker's pistol and rifle,
-//! and tracers that stop on the first visible wall or closed door.
+//! Range practice on the city block: bullseye stands, the walker's pistol and rifle, and
+//! shots fired from the gun's muzzle. A shot shows as a muzzle flash and smoke, stops on the
+//! first visible wall or closed door, and rocks and holes the stand it strikes. A bullet
+//! leaves no beam.
+
+use std::collections::VecDeque;
 
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
@@ -9,7 +13,9 @@ use crate::agents::walker::{CHARACTER_SCALE, PlayerAvatar, Walker, heading_for};
 use crate::asset_folder;
 use crate::camera::IsometricRig;
 use crate::camera::block::camera_planar_offset;
-use crate::city::block::{STREET_Y, part_visible, segment_entry, shells_holding, solid_volumes};
+use crate::city::block::{
+    DoorStates, STREET_Y, part_visible, segment_entry, shells_holding, solid_volumes,
+};
 
 /// Retargeted fire clips plus the pistol and rifle meshes.
 pub(crate) const COMBAT_DIR: &str = "third-party/combat";
@@ -79,12 +85,18 @@ pub(crate) fn spawn_targets(
     });
     for spot in target_spots() {
         let toward_origin = Vec3::new(-spot.x, 0.0, -spot.y);
-        let yaw = heading_for(toward_origin, 0.0);
+        let rest = Quat::from_rotation_y(heading_for(toward_origin, 0.0));
         commands
             .spawn((
                 RangeTarget,
-                Transform::from_xyz(spot.x, STREET_Y, spot.y)
-                    .with_rotation(Quat::from_rotation_y(yaw)),
+                TargetSway {
+                    rest,
+                    age: SWAY_TIME,
+                    kick: 0.0,
+                    side: 1.0,
+                    holes: VecDeque::new(),
+                },
+                Transform::from_xyz(spot.x, STREET_Y, spot.y).with_rotation(rest),
                 Visibility::Visible,
             ))
             .with_children(|parent| {
@@ -138,45 +150,415 @@ pub(crate) fn shot_stop(
     from + dir * best
 }
 
-#[derive(Component)]
-pub(crate) struct Tracer {
-    life: f32,
+/// The shot clips hold a steady aim this long before their kick (`READY` in
+/// `tools/fire-clips/build_fire_clips.js`). The game blends into a clip over the same time,
+/// so the gun fires once it is up, from wherever its muzzle then is.
+pub(crate) const SHOT_AT: f32 = 0.12;
+
+/// The bullseye's height on a stand, and the board's half-thickness and the ring's front.
+const BOARD_HEIGHT: f32 = 1.25;
+const BOARD_FACE: f32 = 0.031;
+const RING_FACE: f32 = 0.081;
+const RING_HALF: f32 = 0.14;
+/// Bullet holes kept on one stand; the oldest goes first.
+const HOLES_KEPT: usize = 24;
+/// Seconds a struck stand rocks before it settles.
+const SWAY_TIME: f32 = 1.2;
+
+/// The muzzle in each gun's own frame (its scene root, before the grip's scale), measured
+/// from pistol.glb (the bore low in the slide's front face) and rifle.glb.
+fn muzzle(weapon: Weapon) -> Vec3 {
+    match weapon {
+        Weapon::Pistol => Vec3::new(0.0, 0.026, 0.096),
+        Weapon::Rifle => Vec3::new(-0.655, 0.103, 0.0),
+    }
 }
 
-pub(crate) fn spawn_tracer(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    from: Vec3,
-    to: Vec3,
-) {
-    let delta = to - from;
-    let length = delta.length().max(0.05);
-    let mid = from + delta * 0.5;
-    commands.spawn((
-        Tracer { life: 0.08 },
-        Mesh3d(meshes.add(Cuboid::new(0.03, 0.03, 1.0))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(1.0, 0.86, 0.35),
+/// A shot the walker has called for. It fires `wait` seconds later, `SHOT_AT` into its clip.
+#[derive(Component)]
+pub(crate) struct PendingShot {
+    pub(crate) weapon: Weapon,
+    pub(crate) target: Entity,
+    pub(crate) wait: f32,
+    pub(crate) id: u32,
+}
+
+/// A struck stand rocks back on its base and settles; its bullet holes stay.
+#[derive(Component)]
+pub(crate) struct TargetSway {
+    rest: Quat,
+    age: f32,
+    kick: f32,
+    /// +1 when the shot came from the board's front (+Z), −1 from behind.
+    side: f32,
+    holes: VecDeque<Entity>,
+}
+
+/// Where a shot lands on the board, in the stand's frame relative to the bullseye: a
+/// golden-angle spiral by shot id, so the holes spread like a group instead of stacking.
+fn group_offset(id: u32) -> Vec2 {
+    let n = (id % 24) as f32;
+    let angle = n * 2.399_963;
+    let radius = 0.03 + 0.17 * (n * 0.618_034).fract();
+    Vec2::new(angle.cos(), angle.sin()) * radius
+}
+
+/// The face a bullet meets at `offset` from the bullseye: the ring stands proud of the board.
+fn board_face(offset: Vec2, side: f32) -> f32 {
+    let on_ring = offset.x.abs() <= RING_HALF && offset.y.abs() <= RING_HALF;
+    side * if on_ring && side > 0.0 {
+        RING_FACE
+    } else {
+        BOARD_FACE
+    }
+}
+
+/// The stand's pitch, in radians, `age` seconds after a hit: it tips away from the shooter
+/// and rings down.
+fn sway_pitch(age: f32, kick: f32, side: f32) -> f32 {
+    if age >= SWAY_TIME {
+        return 0.0;
+    }
+    -side * kick * (-5.0 * age).exp() * (18.0 * age).sin()
+}
+
+/// A short-lived piece of a shot: flash, smoke, or dust. It grows, drifts, and fades.
+#[derive(Component)]
+pub(crate) struct ShotFx {
+    age: f32,
+    life: f32,
+    shape: Vec3,
+    grow: (f32, f32),
+    drift: Vec3,
+    lift: f32,
+    /// Starting opacity for a fading puff; `None` for the flash, which only shrinks.
+    alpha: Option<f32>,
+    light: f32,
+}
+
+impl ShotFx {
+    fn new(life: f32, shape: Vec3, grow: (f32, f32)) -> Self {
+        Self {
+            age: 0.0,
+            life,
+            shape,
+            grow,
+            drift: Vec3::ZERO,
+            lift: 0.0,
+            alpha: None,
+            light: 0.0,
+        }
+    }
+}
+
+#[derive(Resource)]
+pub(crate) struct ShotFxAssets {
+    ball: Handle<Mesh>,
+    disc: Handle<Mesh>,
+    flash: Handle<StandardMaterial>,
+    spark: Handle<StandardMaterial>,
+    hole: Handle<StandardMaterial>,
+}
+
+impl FromWorld for ShotFxAssets {
+    fn from_world(world: &mut World) -> Self {
+        let mut meshes = world.resource_mut::<Assets<Mesh>>();
+        let ball = meshes.add(Sphere::new(1.0).mesh().uv(12, 8));
+        let disc = meshes.add(Cylinder::new(1.0, 1.0));
+        let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
+        let glow = |color: Color, emissive: LinearRgba| StandardMaterial {
+            base_color: color,
+            emissive,
             unlit: true,
-            emissive: LinearRgba::rgb(1.0, 0.7, 0.2),
+            ..default()
+        };
+        Self {
+            ball,
+            disc,
+            flash: materials.add(glow(
+                Color::srgb(1.0, 0.86, 0.5),
+                LinearRgba::rgb(6.0, 3.6, 1.2),
+            )),
+            spark: materials.add(glow(
+                Color::srgb(1.0, 0.7, 0.35),
+                LinearRgba::rgb(4.0, 2.0, 0.6),
+            )),
+            hole: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.07, 0.06, 0.05),
+                unlit: true,
+                ..default()
+            }),
+        }
+    }
+}
+
+/// A transform with its world placement filled in. Shots spawn effects after this frame's
+/// transform propagation, so without it a new piece would draw one frame at the origin.
+fn placed(transform: Transform) -> (Transform, GlobalTransform) {
+    (transform, GlobalTransform::from(transform))
+}
+
+/// Two directions across `dir`, for spreading puffs round a line.
+fn across(dir: Vec3) -> (Vec3, Vec3) {
+    let side = dir.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+    (side, side.cross(dir))
+}
+
+fn puff(
+    materials: &mut Assets<StandardMaterial>,
+    fx: &ShotFxAssets,
+    at: Vec3,
+    color: Color,
+    mut piece: ShotFx,
+    alpha: f32,
+) -> impl Bundle {
+    piece.alpha = Some(alpha);
+    (
+        Mesh3d(fx.ball.clone()),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: color.with_alpha(alpha),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
             ..default()
         })),
-        Transform::from_translation(mid)
-            .looking_at(to, Vec3::Y)
-            .with_scale(Vec3::new(1.0, 1.0, length)),
-    ));
+        placed(Transform::from_translation(at).with_scale(piece.shape * piece.grow.0)),
+        piece,
+        bevy::light::NotShadowCaster,
+    )
 }
 
-pub(crate) fn fade_tracers(
+/// The muzzle flash, a brief light, and the smoke that rolls out of the bore and rises.
+fn spawn_muzzle_fx(
+    commands: &mut Commands,
+    materials: &mut Assets<StandardMaterial>,
+    fx: &ShotFxAssets,
+    weapon: Weapon,
+    at: Vec3,
+    dir: Vec3,
+) {
+    let size = match weapon {
+        Weapon::Pistol => 1.0,
+        Weapon::Rifle => 1.4,
+    };
+    let facing = Transform::from_translation(at).looking_to(dir, Vec3::Y);
+    // A round core at the crown and a flame thrown forward along the bore.
+    commands.spawn((
+        Mesh3d(fx.ball.clone()),
+        MeshMaterial3d(fx.flash.clone()),
+        placed(facing.with_scale(Vec3::splat(0.035 * size))),
+        ShotFx::new(0.05, Vec3::ONE, (0.035 * size, 0.02 * size)),
+        bevy::light::NotShadowCaster,
+    ));
+    commands.spawn((
+        Mesh3d(fx.ball.clone()),
+        MeshMaterial3d(fx.flash.clone()),
+        placed(
+            facing
+                .with_translation(at + dir * 0.08 * size)
+                .with_scale(Vec3::new(0.03, 0.03, 0.1) * size),
+        ),
+        ShotFx::new(0.04, Vec3::new(0.3, 0.3, 1.0), (0.1 * size, 0.05 * size)),
+        bevy::light::NotShadowCaster,
+    ));
+    commands.spawn((
+        PointLight {
+            color: Color::srgb(1.0, 0.75, 0.4),
+            intensity: 250_000.0 * size,
+            range: 4.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        placed(Transform::from_translation(at + dir * 0.05)),
+        ShotFx {
+            light: 250_000.0 * size,
+            ..ShotFx::new(0.06, Vec3::ONE, (1.0, 1.0))
+        },
+    ));
+    let (side, up) = across(dir);
+    let puffs = match weapon {
+        Weapon::Pistol => 4,
+        Weapon::Rifle => 6,
+    };
+    for i in 0..puffs {
+        let k = i as f32;
+        let swirl = (k * 2.4).cos() * side + (k * 2.4).sin() * up;
+        let piece = ShotFx {
+            drift: dir * (0.9 - 0.12 * k) * size + swirl * 0.08,
+            lift: 0.22 + 0.04 * k,
+            ..ShotFx::new(
+                0.9 + 0.2 * k,
+                Vec3::ONE,
+                (0.025 * size, (0.13 + 0.03 * k) * size),
+            )
+        };
+        commands.spawn(puff(
+            materials,
+            fx,
+            at + dir * 0.03 * k,
+            Color::srgb(0.82, 0.81, 0.78),
+            piece,
+            0.42,
+        ));
+    }
+}
+
+/// Dust where a bullet strikes: paper fibre off a board, grit and a spark off a wall.
+fn spawn_impact_fx(
+    commands: &mut Commands,
+    materials: &mut Assets<StandardMaterial>,
+    fx: &ShotFxAssets,
+    at: Vec3,
+    dir: Vec3,
+    on_board: bool,
+) {
+    let (side, up) = across(dir);
+    let (color, count, reach, size, life) = if on_board {
+        (Color::srgb(0.94, 0.92, 0.85), 5, 1.1, 0.07, 0.4)
+    } else {
+        (Color::srgb(0.6, 0.56, 0.5), 7, 0.8, 0.18, 0.75)
+    };
+    for i in 0..count {
+        let k = i as f32;
+        let swirl = (k * 2.4).cos() * side + (k * 2.4).sin() * up;
+        let piece = ShotFx {
+            drift: (-dir * 0.8 + swirl * 0.6) * reach,
+            lift: if on_board { 0.0 } else { 0.15 },
+            ..ShotFx::new(life + 0.05 * k, Vec3::ONE, (0.012, size))
+        };
+        commands.spawn(puff(materials, fx, at - dir * 0.01, color, piece, 0.6));
+    }
+    if !on_board {
+        commands.spawn((
+            Mesh3d(fx.ball.clone()),
+            MeshMaterial3d(fx.spark.clone()),
+            placed(Transform::from_translation(at - dir * 0.02).with_scale(Vec3::splat(0.03))),
+            ShotFx::new(0.05, Vec3::ONE, (0.03, 0.01)),
+            bevy::light::NotShadowCaster,
+        ));
+    }
+}
+
+/// Fires each pending shot once its clip has the gun up: from the equipped gun's muzzle to the
+/// locked stand, stopped by the first visible wall or closed door as before.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fire_pending_shots(
     mut commands: Commands,
     time: Res<Time>,
-    mut tracers: Query<(Entity, &mut Tracer)>,
+    rig: Res<IsometricRig>,
+    doors: Res<DoorStates>,
+    fx: Res<ShotFxAssets>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut shooters: Query<(Entity, &Transform, &mut PendingShot), Without<RangeTarget>>,
+    guns: Query<(&GunModel, &GlobalTransform)>,
+    mut stands: Query<(&Transform, &mut TargetSway), With<RangeTarget>>,
 ) {
-    for (entity, mut tracer) in &mut tracers {
-        tracer.life -= time.delta_secs();
-        if tracer.life <= 0.0 {
+    for (shooter, feet, mut shot) in &mut shooters {
+        shot.wait -= time.delta_secs();
+        if shot.wait > 0.0 {
+            continue;
+        }
+        commands.entity(shooter).remove::<PendingShot>();
+        let from = guns
+            .iter()
+            .find(|(gun, _)| gun.weapon == shot.weapon)
+            .map(|(_, at)| at.transform_point(muzzle(shot.weapon)))
+            .unwrap_or(feet.translation + Vec3::Y * 1.35);
+        let Ok((stand, mut sway)) = stands.get_mut(shot.target) else {
+            continue;
+        };
+        let rest = Transform::from_translation(stand.translation).with_rotation(sway.rest);
+        let side = if rest.compute_affine().inverse().transform_point3(from).z >= 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        let offset = group_offset(shot.id);
+        let local = Vec3::new(offset.x, BOARD_HEIGHT + offset.y, board_face(offset, side));
+        let aim = rest.transform_point(local);
+        let Some(dir) = (aim - from).try_normalize() else {
+            continue;
+        };
+        spawn_muzzle_fx(&mut commands, &mut materials, &fx, shot.weapon, from, dir);
+        let stop = shot_stop(from, aim, feet.translation, &rig, &doors.open);
+        let on_board = stop.distance(aim) < 0.01;
+        spawn_impact_fx(&mut commands, &mut materials, &fx, stop, dir, on_board);
+        if !on_board {
+            continue;
+        }
+        sway.age = 0.0;
+        sway.side = side;
+        sway.kick = match shot.weapon {
+            Weapon::Pistol => 0.12,
+            Weapon::Rifle => 0.22,
+        };
+        let on_stand = Transform::from_translation(local + Vec3::Z * side * 0.002)
+            .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))
+            .with_scale(Vec3::new(0.014, 0.002, 0.014));
+        let hole = commands
+            .spawn((
+                Mesh3d(fx.disc.clone()),
+                MeshMaterial3d(fx.hole.clone()),
+                on_stand,
+                GlobalTransform::from(*stand).mul_transform(on_stand),
+                ChildOf(shot.target),
+            ))
+            .id();
+        sway.holes.push_back(hole);
+        if sway.holes.len() > HOLES_KEPT
+            && let Some(oldest) = sway.holes.pop_front()
+        {
+            commands.entity(oldest).despawn();
+        }
+    }
+}
+
+pub(crate) fn sway_targets(time: Res<Time>, mut stands: Query<(&mut Transform, &mut TargetSway)>) {
+    for (mut stand, mut sway) in &mut stands {
+        if sway.age >= SWAY_TIME {
+            continue;
+        }
+        sway.age = (sway.age + time.delta_secs()).min(SWAY_TIME);
+        let pitch = sway_pitch(sway.age, sway.kick, sway.side);
+        stand.rotation = sway.rest * Quat::from_rotation_x(pitch);
+    }
+}
+
+type FxPiece<'a> = (
+    Entity,
+    &'a mut ShotFx,
+    &'a mut Transform,
+    Option<&'a MeshMaterial3d<StandardMaterial>>,
+    Option<&'a mut PointLight>,
+);
+
+pub(crate) fn play_shot_fx(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut pieces: Query<FxPiece>,
+) {
+    let dt = time.delta_secs();
+    for (entity, mut piece, mut transform, material, light) in &mut pieces {
+        piece.age += dt;
+        if piece.age >= piece.life {
             commands.entity(entity).despawn();
+            continue;
+        }
+        let u = piece.age / piece.life;
+        let eased = 1.0 - (1.0 - u) * (1.0 - u);
+        let size = piece.grow.0 + (piece.grow.1 - piece.grow.0) * eased;
+        transform.scale = piece.shape * size;
+        let lift = piece.lift;
+        transform.translation += (piece.drift + Vec3::Y * lift) * dt;
+        piece.drift *= (1.0 - 3.0 * dt).max(0.0);
+        if let Some(alpha) = piece.alpha
+            && let Some(handle) = material
+            && let Some(mut material) = materials.get_mut(&handle.0)
+        {
+            material.base_color.set_alpha(alpha * (1.0 - u) * (1.0 - u));
+        }
+        if let Some(mut light) = light {
+            light.intensity = piece.light * (1.0 - u);
         }
     }
 }
@@ -362,6 +744,101 @@ mod tests {
         assert!(bore.x < 0.0);
         assert!(rifle.mul_vec3(Vec3::Y).dot(-Vec3::X) > 0.9);
         assert!(rifle.mul_vec3(Vec3::Z).dot(-Vec3::Z) > 0.9);
+    }
+
+    #[test]
+    fn shots_leave_from_the_muzzle_ahead_of_the_hand() {
+        // In hand_r's frame the fingers (+Y) point along the aim; the muzzle sits well ahead
+        // of the grip, not at the body.
+        for (weapon, ahead) in [(Weapon::Pistol, 0.1), (Weapon::Rifle, 0.3)] {
+            let at = gun_grip(weapon).transform_point(muzzle(weapon));
+            assert!(at.y > ahead, "{weapon:?} muzzle at {at}");
+        }
+    }
+
+    #[test]
+    fn a_struck_stand_tips_away_from_the_shooter_and_settles() {
+        assert_eq!(sway_pitch(0.0, 0.2, 1.0), 0.0);
+        // A hit on the front (+Z) tips the top back toward −Z, a hit from behind the other way.
+        assert!(sway_pitch(0.08, 0.2, 1.0) < -0.1);
+        assert!(sway_pitch(0.08, 0.2, -1.0) > 0.1);
+        assert!(sway_pitch(SWAY_TIME - 0.05, 0.2, 1.0).abs() < 0.01);
+        assert_eq!(sway_pitch(SWAY_TIME, 0.2, 1.0), 0.0);
+    }
+
+    #[test]
+    fn holes_group_round_the_bullseye_on_the_shooters_side() {
+        for id in 0..48 {
+            assert!(group_offset(id).length() <= 0.2 + 1e-4);
+        }
+        assert_ne!(group_offset(1), group_offset(2));
+        assert_eq!(board_face(Vec2::ZERO, 1.0), RING_FACE);
+        assert_eq!(board_face(Vec2::new(0.3, 0.0), 1.0), BOARD_FACE);
+        assert_eq!(board_face(Vec2::ZERO, -1.0), -BOARD_FACE);
+    }
+
+    #[test]
+    fn a_fired_shot_rocks_and_holes_the_stand_without_a_beam() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .insert_resource(block_rig())
+            .init_resource::<DoorStates>()
+            .init_resource::<ShotFxAssets>();
+        let world = app.world_mut();
+        let rest = Quat::from_rotation_y(heading_for(Vec3::new(-8.0, 0.0, -8.0), 0.0));
+        let stand = world
+            .spawn((
+                RangeTarget,
+                TargetSway {
+                    rest,
+                    age: SWAY_TIME,
+                    kick: 0.0,
+                    side: 1.0,
+                    holes: VecDeque::new(),
+                },
+                Transform::from_xyz(8.0, STREET_Y, 8.0).with_rotation(rest),
+            ))
+            .id();
+        let shooter = world
+            .spawn((
+                Transform::from_xyz(4.0, STREET_Y, 4.0),
+                PendingShot {
+                    weapon: Weapon::Rifle,
+                    target: stand,
+                    wait: 0.0,
+                    id: 1,
+                },
+            ))
+            .id();
+
+        world.run_system_once(fire_pending_shots).unwrap();
+
+        assert!(world.get::<PendingShot>(shooter).is_none());
+        let sway = world.get::<TargetSway>(stand).unwrap();
+        assert_eq!(sway.age, 0.0);
+        assert_eq!(sway.holes.len(), 1);
+        // Flash, light, smoke, and dust are short-lived pieces, and none is stretched into a
+        // beam toward the stand.
+        // Each piece is placed where it belongs on the frame it appears, not at the origin.
+        let mut placed = world.query_filtered::<(&Transform, &GlobalTransform), With<ShotFx>>();
+        for (local, global) in placed.iter(world) {
+            assert!(global.translation().distance(local.translation) < 1e-5);
+            assert!(global.translation().length() > 1.0);
+        }
+        let mut holes = world.query_filtered::<&GlobalTransform, With<ChildOf>>();
+        let hole = holes.single(world).unwrap().translation();
+        assert!(hole.distance(Vec3::new(8.0, STREET_Y + BOARD_HEIGHT, 8.0)) < 0.25);
+        let mut pieces = world.query_filtered::<&Transform, (With<ShotFx>, With<Mesh3d>)>();
+        assert!(pieces.iter(world).count() > 5);
+        assert!(
+            pieces
+                .iter(world)
+                .all(|transform| transform.scale.max_element() < 0.3)
+        );
     }
 
     #[test]

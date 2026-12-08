@@ -16,7 +16,7 @@ use crate::asset_folder;
 use crate::camera::IsometricRig;
 use crate::camera::block::camera_axes;
 use crate::city::block::{DoorStates, STREET_Y, collide_move, solid_volumes, toggle_nearby_door};
-use crate::combat::range::{LOCK_RANGE, RangeTarget, SHOOT_RANGE, Weapon, shot_stop, spawn_tracer};
+use crate::combat::range::{LOCK_RANGE, PendingShot, RangeTarget, SHOOT_RANGE, SHOT_AT, Weapon};
 
 /// Mesh height of Warrior3, from the POSITION accessor. Scaled up to a person.
 pub(crate) const MESH_HEIGHT: f32 = 0.9995;
@@ -248,18 +248,16 @@ pub(crate) fn walk_input(
     keys: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform)>,
-    mut walker: Query<(&mut Transform, &mut Walker)>,
+    mut walker: Query<(Entity, &mut Transform, &mut Walker)>,
     targets: Query<AimedTarget, (With<RangeTarget>, Without<Walker>)>,
     time: Res<Time>,
     rig: Res<IsometricRig>,
     mut doors: ResMut<DoorStates>,
     fire: Res<FireClips>,
     clips: Res<Assets<AnimationClip>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     hud: Query<&Hovered>,
 ) {
-    let Ok((mut transform, mut walker)) = walker.single_mut() else {
+    let Ok((walker_entity, mut transform, mut walker)) = walker.single_mut() else {
         return;
     };
     // A click on a HUD button (the weapon choice) is not a click on the street.
@@ -330,16 +328,15 @@ pub(crate) fn walk_input(
             .clamp(0.25, 2.5);
         walker.shot = walker.shot.wrapping_add(1);
         walker.fire_left = duration;
-        if let Some(point) = locked_point {
-            let from = transform.translation + Vec3::Y * 1.35;
-            let to = shot_stop(
-                from,
-                Vec3::new(point.x, STREET_Y + 1.25, point.z),
-                transform.translation,
-                &rig,
-                &doors.open,
-            );
-            spawn_tracer(&mut commands, &mut meshes, &mut materials, from, to);
+        // The bullet leaves once the clip has the gun up, from wherever its muzzle is then
+        // (combat::range::fire_pending_shots).
+        if let Some(target) = walker.lock {
+            commands.entity(walker_entity).insert(PendingShot {
+                weapon: walker.weapon,
+                target,
+                wait: SHOT_AT,
+                id: walker.shot,
+            });
         }
     } else if clicked(MouseButton::Left)
         && let Ok(window) = windows.single()

@@ -211,12 +211,21 @@ pub(crate) fn drive_animation(
             Pose::Pistol => nodes.pistol.unwrap_or(nodes.idle),
             Pose::Rifle => nodes.rifle.unwrap_or(nodes.idle),
         };
-        let playing = transitions.play(&mut player, node, Duration::from_secs_f32(0.12));
+        let blend = match pose {
+            Pose::Pistol | Pose::Rifle => FIRE_BLEND,
+            Pose::Gait(_) => GAIT_BLEND,
+        };
+        let playing = transitions.play(&mut player, node, Duration::from_secs_f32(blend));
         if matches!(pose, Pose::Gait(_)) {
             playing.repeat();
         }
     }
 }
+
+const GAIT_BLEND: f32 = 0.12;
+/// The blend into a shot clip. It must finish, a frame after the click, well inside the
+/// clip's steady aim, so the gun is fully up and still when it fires at `SHOT_AT`.
+const FIRE_BLEND: f32 = 0.06;
 
 fn fire_pose(walker: &Walker, nodes: &ClipNodes) -> Pose {
     if walker.fire_left > 0.0 {
@@ -237,10 +246,12 @@ fn fire_pose_changed(shown: Option<Pose>, shown_shot: u32, pose: Pose, shot: u32
     shown_shot != shot && matches!(pose, Pose::Pistol | Pose::Rifle)
 }
 
-/// Run pelvis X is forward of the idle hips (root rest sends local +X to parent +Z).
-/// Keep the vertical bob, and put the hips on the idle baseline so the blend does not slide.
-fn plant_pelvis_sample(idle: Vec3, run_at_start: Vec3, sample: Vec3) -> Vec3 {
-    Vec3::new(idle.x, idle.y, sample.z + (idle.z - run_at_start.z))
+/// Run pelvis X is forward of the idle hips (root rest sends local +X to parent +Z, and
+/// local +Z to parent +Y). Put the hips over the idle baseline so the blend does not slide,
+/// but keep the run's own height and bob: it crouches lower than idle, and lifting it to the
+/// idle height floated her about 15 cm above the street.
+fn plant_pelvis_sample(idle: Vec3, sample: Vec3) -> Vec3 {
+    Vec3::new(idle.x, idle.y, sample.z)
 }
 
 #[derive(Resource, Default)]
@@ -296,7 +307,7 @@ pub(crate) fn plant_run_clip(
                 complete = false;
                 break;
             };
-            keys.push((t, plant_pelvis_sample(idle_t, run_start, sample)));
+            keys.push((t, plant_pelvis_sample(idle_t, sample)));
         }
         if complete && let Ok(curve) = UnevenSampleAutoCurve::new(keys) {
             edits.push((target, curve));
@@ -361,11 +372,32 @@ mod tests {
         let later = Vec3::new(0.555, -0.032, 0.520);
         let offset = root * (start - idle);
         assert!(offset.z > 0.5);
-        let planted_start = plant_pelvis_sample(idle, start, start);
-        assert!((planted_start - idle).length() < 1e-4);
-        let planted_later = plant_pelvis_sample(idle, start, later);
-        assert!((planted_later.z - (idle.z + 0.026)).abs() < 1e-4);
-        assert!((root * (planted_start - idle)).length() < 1e-3);
+        let planted_start = plant_pelvis_sample(idle, start);
+        // No forward or sideways offset from the idle hips.
+        assert!((root * (planted_start - idle)).with_y(0.0).length() < 1e-3);
+        let planted_later = plant_pelvis_sample(idle, later);
+        assert!((planted_later.z - later.z).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_planted_run_keeps_its_feet_on_the_street() {
+        // Local +Z is up (root rest). The run crouches 8 cm (model units) lower than idle; its
+        // hips keep that height, or the whole body would float that far above the street.
+        let root = Quat::from_xyzw(-0.5, -0.5, -0.5, 0.5);
+        assert!((root * Vec3::Z - Vec3::Y).length() < 1e-4);
+        let idle = Vec3::new(0.0, 0.0, 0.577);
+        let start = Vec3::new(0.555, -0.032, 0.494);
+        for sample in [start, Vec3::new(0.555, -0.032, 0.520)] {
+            let planted = plant_pelvis_sample(idle, sample);
+            assert!(((root * planted).y - (root * sample).y).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn the_gun_is_up_before_it_fires() {
+        // The clip starts a frame after the click (drive_animation runs in the next Update).
+        let one_frame = 1.0 / 30.0;
+        assert!(one_frame + FIRE_BLEND < crate::combat::range::SHOT_AT);
     }
 
     #[test]

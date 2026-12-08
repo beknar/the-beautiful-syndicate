@@ -154,9 +154,16 @@ function turn(pose, name, axis, deg) {
 // (Warrior3 stands 1 unit tall; the game scales her to 1.8 m). A turn about +X leans forward.
 // The game scales Warrior3 (0.9995 units tall) to 1.8 m; a gun mesh is in metres.
 const CHARACTER_SCALE = 1.8 / 0.9995;
-const kickCurve = (gun, t) => (t < gun.kickAt
-  ? smooth(t / gun.kickAt)
-  : 1 - smooth(Math.min(1, (t - gun.kickAt) / (gun.duration - gun.kickAt))));
+// Each shot clip opens with a steady aim: the game blends into the clip over that time, fires
+// at its end (SHOT_AT in src/combat/range.rs), and only then does the kick play.
+const READY = 0.12;
+const kickCurve = (gun, t) => {
+  const s = t - READY;
+  if (s <= 0) return 0;
+  return s < gun.kickAt
+    ? smooth(s / gun.kickAt)
+    : 1 - smooth(Math.min(1, (s - gun.kickAt) / (gun.duration - gun.kickAt)));
+};
 
 // Isosceles stance and the thumbs-forward grip: both arms straight and locked, torso square
 // and leaning from the hips, head tipped toward the sights. The support hand's heel fills the
@@ -554,8 +561,8 @@ function writeGlb(clips) {
 
 // ---- main -------------------------------------------------------------------------------------
 const clips = [
-  bake('pistol_shot', PISTOL.duration, pistolFrame),
-  bake('rifle_shot', RIFLE.duration, rifleFrame),
+  bake('pistol_shot', READY + PISTOL.duration, pistolFrame),
+  bake('rifle_shot', READY + RIFLE.duration, rifleFrame),
 ];
 if (fs.existsSync(STABS)) {
   const stabs = g.readGlb(STABS);
