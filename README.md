@@ -18,6 +18,10 @@ cargo run --release
 
 The release game is `target/release/the-beautiful-syndicate`. Windowed play is the check for the camera and the mouse. Headless `cargo test` covers the rules.
 
+To inspect a model and its animation clips, run `python tools/model-viewer/serve.py --open`. It is a three.js page on `127.0.0.1:8765` that lists every `.glb` under `assets/`, including the gitignored exports, and plays, scrubs, and slows each clip, with the game's orthographic camera angle as one view.
+
+The Warrior's shot clips are generated, not hand-keyed. `node tools/fire-clips/build_fire_clips.js` writes the gitignored `assets/third-party/combat/fire.glb`: `pistol_shot` (an isosceles stance), `rifle_shot` (a standing rifle position), and `knife_stab_1..3` retargeted from `MartialArtist3.glb`. It prints the rifle grip that `gun_grip` in `src/combat/range.rs` and the model viewer must match. `node tools/fire-clips/build_magazine.js` writes the committed `assets/models/rifle_magazine.glb`, and `node tools/fire-clips/fix_rifle_material.js` gives the exported rifle its gunmetal material.
+
 ## Documents
 
 | Document | Role |
